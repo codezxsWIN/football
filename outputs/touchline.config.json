@@ -1,0 +1,82 @@
+{
+  "schema": "touchline-config-1.0",
+  "detector": {
+    "model": "yolo26s.pt",
+    "comparisonModel": "yolo26n.pt",
+    "imageSize": 1600,
+    "fastImageSize": 960,
+    "confidence": 0.25,
+    "device": "auto",
+    "tracker": "bytetrack.yaml"
+  },
+  "speed": {
+    "cropPitchRoi": false,
+    "pitchRoiMarginPx": 40,
+    "detectFps": null,
+    "maxInterpolationGapSeconds": 0.25,
+    "tileRows": 1,
+    "tileCols": 1,
+    "tileOverlapFraction": 0.15,
+    "tileRoi": null,
+    "hwaccel": "auto",
+    "chunkFrames": 500
+  },
+  "camera": {
+    "mode": "auto",
+    "reanchorIntervalFrames": 30,
+    "maxOpticalFlowDriftPx": 6.0,
+    "minFlowInliers": 12,
+    "playerMaskPaddingPx": 10,
+    "lumaCutMeanThreshold": 34.0,
+    "lumaCutChangedFraction": 0.32,
+    "shotClassifier": {
+      "enabled": true,
+      "minWideGreenRatio": 0.28,
+      "maxTightMedianBoxHeightFraction": 0.28,
+      "minWidePlayerCount": 4,
+      "graphicsEdgeDensityThreshold": 0.22
+    }
+  },
+  "trackingQuality": {
+    "dedicatedBallDetector": true,
+    "ballTileCols": 3,
+    "ballTileRows": 1,
+    "ballConfidence": 0.15,
+    "ballKalmanMaxGapFrames": 8,
+    "fourWayTeamSplit": true,
+    "reidEnabled": true,
+    "reidCosineThreshold": 0.72,
+    "reidMaxGapSeconds": 4.0,
+    "jerseyOcrEnabled": false,
+    "lineupPath": null
+  },
+  "metrics": {
+    "savgolWindow": 7,
+    "savgolPolyOrder": 2,
+    "maxPlayerSpeedMps": 12.0,
+    "maxBallSpeedMps": 40.0,
+    "sprintSpeedThresholdMps": 7.0,
+    "sprintMinDurationSeconds": 1.0,
+    "possessionRadiusMetres": 2.5,
+    "passMinDistanceMetres": 4.0,
+    "pressingRadiusMetres": 5.0,
+    "pitchControlGridMetres": 5.0,
+    "backLinePlayerCount": 4,
+    "lowConfidenceMinPlayers": 6,
+    "lowConfidenceMaxSensitivityMPerPx": 0.65
+  },
+  "overlay": {
+    "style": "broadcast",
+    "showHudBar": true,
+    "showGroundEllipses": true,
+    "showDistanceConnectors": true,
+    "showMovementArrows": true,
+    "showMinimap": true,
+    "showLowConfidenceMarkers": true,
+    "maxConnectorDistanceMetres": 18.0
+  },
+  "storage": {
+    "format": "auto",
+    "jsonFrameLimit": 3000
+  }
+}

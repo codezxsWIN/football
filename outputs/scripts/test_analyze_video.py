@@ -284,6 +284,91 @@ class AnalysisGeometryTests(unittest.TestCase):
         self.assertEqual(streamed_frame["frameIndex"], 5)
         self.assertEqual(streamed_frame["cameraShotId"], "shot-b")
 
+    def test_resumable_chunked_output_writes_chunks_and_progress_manifest(self):
+        class FakeValues:
+            def __init__(self, value):
+                self.value = np.asarray(value)
+            def cpu(self): return self
+            def numpy(self): return self.value
+            def int(self):
+                self.value = self.value.astype(int)
+                return self
+            def tolist(self): return self.value.tolist()
+
+        class FakeBoxes:
+            def __init__(self):
+                self.xyxy = FakeValues([[10, 10, 20, 30]])
+                self.cls = FakeValues([0])
+                self.conf = FakeValues([0.9])
+                self.id = FakeValues([1])
+            def __len__(self): return 1
+
+        class FakeModel:
+            names = {0: "person"}
+            def track(self, _frame, **_kwargs):
+                return [SimpleNamespace(boxes=FakeBoxes())]
+
+        class FakeCapture:
+            def __init__(self, frames, fps):
+                self.frames = frames
+                self.fps = fps
+                self.index = 0
+            def isOpened(self): return True
+            def set(self, prop, val):
+                if prop == cv2.CAP_PROP_POS_FRAMES:
+                    self.index = int(val)
+            def get(self, prop):
+                return {
+                    cv2.CAP_PROP_FPS: self.fps,
+                    cv2.CAP_PROP_FRAME_WIDTH: self.frames[0].shape[1],
+                    cv2.CAP_PROP_FRAME_HEIGHT: self.frames[0].shape[0],
+                    cv2.CAP_PROP_FRAME_COUNT: len(self.frames),
+                }.get(prop, 0)
+            def read(self):
+                if self.index >= len(self.frames):
+                    return False, None
+                f = self.frames[self.index]
+                self.index += 1
+                return True, f.copy()
+            def release(self): pass
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            video = root / "clip.mp4"
+            video.write_bytes(b"chunk-test-video")
+            weights = root / "w.pt"
+            weights.write_bytes(b"weights")
+            cal = root / "cal.json"
+            cal.write_text(json.dumps({
+                "imagePoints": [[0, 0], [63, 0], [63, 63], [0, 63]],
+                "pitchPointsMetres": [[0, 0], [105, 0], [105, 68], [0, 68]],
+            }), encoding="utf-8")
+            frames = [np.zeros((64, 64, 3), dtype=np.uint8) for _ in range(10)]
+            out_dir = root / "chunked-out"
+            args = Namespace(
+                video=str(video), output=str(out_dir), calibration=str(cal), shot_calibrations=None,
+                model="w.pt", tracker="bytetrack.yaml", device=None, confidence=0.25, image_size=320,
+                max_frames=6, chunk_frames=3, resume=False, format="ndjson", json_frame_limit=3000,
+                no_annotated_video=True,
+            )
+            with patch.object(analyze_video.cv2, "VideoCapture", return_value=FakeCapture(frames, 25.0)), \
+                    patch.object(analyze_video, "load_yolo_model", return_value=(FakeModel(), weights)):
+                first = analyze_video.run(args)
+            self.assertEqual(first["frameCountProcessed"], 6)
+            progress = json.loads((out_dir / "progress.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(progress["chunksCompleted"]), 2)
+            self.assertIsNotNone(progress["secondsPerFrame"])
+
+            # Resume from frame 6 to complete all 10 frames without re-processing chunks 0..5
+            args.max_frames = 10
+            args.resume = True
+            with patch.object(analyze_video.cv2, "VideoCapture", return_value=FakeCapture(frames, 25.0)), \
+                    patch.object(analyze_video, "load_yolo_model", return_value=(FakeModel(), weights)):
+                resumed = analyze_video.run(args)
+            self.assertEqual(resumed["frameCountProcessed"], 10)
+            manifest = json.loads((out_dir / "run-manifest.json").read_text(encoding="utf-8"))
+            self.assertIsNotNone(manifest["timing"]["secondsPerFrame"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

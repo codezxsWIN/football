@@ -750,3 +750,175 @@ export function assignDetections(detections, tracks, maximumDistance = 90, timeS
     unmatchedTracks: tracks.map((_, index) => index).filter((index) => !usedTracks.has(index)),
   };
 }
+
+/**
+ * Compute per-frame broadcast HUD metrics (line height, back-line width,
+ * adjacent back-line metre connectors, player/ball speed, and confidence)
+ * directly from projected frame observations.
+ */
+export function computeBroadcastFrameMetrics(frame, previousFrame = null, {
+  backLineCount = 4,
+  maxConnectorMetres = 18,
+  maxPlayerSpeedMps = 12,
+  maxBallSpeedMps = 40,
+  lowConfidenceMinPlayers = 6,
+  lowConfidenceMaxSensitivity = 0.65,
+} = {}) {
+  if (!frame || !Array.isArray(frame.observations)) return null;
+  const dt = previousFrame && Number.isFinite(frame.timeSeconds) && Number.isFinite(previousFrame.timeSeconds)
+    ? frame.timeSeconds - previousFrame.timeSeconds
+    : 0;
+  const prevById = new Map();
+  let prevBall = null;
+  if (previousFrame && Array.isArray(previousFrame.observations) && dt > 0 && dt <= 0.5) {
+    for (const obs of previousFrame.observations) {
+      const pt = obs.projection?.pitchPointMetres;
+      if (obs.projection?.status !== 'projected' || !pt) continue;
+      if (obs.class === 'ball') prevBall = pt;
+      else if (obs.id) prevById.set(obs.id, pt);
+    }
+  }
+
+  const byTeam = { 'team-a': [], 'team-b': [] };
+  const playerKinematics = {};
+  const sensitivities = [];
+  let ballSpeedKmh = null;
+  let projectedPlayers = 0;
+
+  for (const obs of frame.observations) {
+    const proj = obs.projection || {};
+    const pt = proj.pitchPointMetres;
+    if (proj.status !== 'projected' || !pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) continue;
+    if (obs.class === 'ball') {
+      if (prevBall && dt > 0) {
+        const rawSpeed = Math.hypot(pt.x - prevBall.x, pt.y - prevBall.y) / dt;
+        ballSpeedKmh = Math.min(rawSpeed, maxBallSpeedMps) * 3.6;
+      }
+      continue;
+    }
+    projectedPlayers += 1;
+    if (Number.isFinite(proj.sensitivityMetresPerPixel)) sensitivities.push(proj.sensitivityMetresPerPixel);
+    let vx = 0, vy = 0, speedKmh = null;
+    if (obs.id && prevById.has(obs.id) && dt > 0) {
+      const prev = prevById.get(obs.id);
+      vx = (pt.x - prev.x) / dt;
+      vy = (pt.y - prev.y) / dt;
+      const spd = Math.hypot(vx, vy);
+      if (spd > maxPlayerSpeedMps) {
+        const s = maxPlayerSpeedMps / spd;
+        vx *= s; vy *= s;
+        speedKmh = maxPlayerSpeedMps * 3.6;
+      } else {
+        speedKmh = spd * 3.6;
+      }
+      playerKinematics[obs.id] = { vx, vy, speedKmh };
+    }
+    const team = obs.teamCluster === 'team-a' || obs.teamCluster === 'team-b' ? obs.teamCluster : null;
+    if (team) {
+      byTeam[team].push({
+        id: obs.id,
+        x: pt.x,
+        y: pt.y,
+        pixel: obs.imageGroundPoint || (proj.imagePoint ? [proj.imagePoint.u, proj.imagePoint.v] : null),
+      });
+    }
+  }
+
+  const shapeForTeam = (players, defendingGoalX) => {
+    if (!players.length) return null;
+    const ordered = [...players].sort((a, b) => Math.abs(a.x - defendingGoalX) - Math.abs(b.x - defendingGoalX));
+    const outfield = ordered.length > backLineCount && Math.abs(ordered[0].x - defendingGoalX) <= 14 ? ordered.slice(1) : ordered;
+    const backLine = outfield.slice(0, Math.min(backLineCount, outfield.length));
+    const lineHeightMetres = backLine.reduce((sum, p) => sum + Math.abs(p.x - defendingGoalX), 0) / backLine.length;
+    const ys = backLine.map((p) => p.y);
+    const backLineWidthMetres = ys.length >= 2 ? Math.max(...ys) - Math.min(...ys) : 0;
+    const sortedY = [...backLine].sort((a, b) => a.y - b.y);
+    const backLineConnectors = [];
+    for (let i = 0; i < sortedY.length - 1; i += 1) {
+      const a = sortedY[i], b = sortedY[i + 1];
+      const distanceMetres = Math.hypot(b.x - a.x, b.y - a.y);
+      if (distanceMetres <= maxConnectorMetres) {
+        backLineConnectors.push({ fromId: a.id, toId: b.id, distanceMetres, fromPixel: a.pixel, toPixel: b.pixel });
+      }
+    }
+    return { lineHeightMetres, backLineWidthMetres, backLineConnectors, playerCount: players.length };
+  };
+
+  const meanA = byTeam['team-a'].length ? byTeam['team-a'].reduce((s, p) => s + p.x, 0) / byTeam['team-a'].length : 35;
+  const meanB = byTeam['team-b'].length ? byTeam['team-b'].reduce((s, p) => s + p.x, 0) / byTeam['team-b'].length : 70;
+  const goalA = meanA <= meanB ? 0 : FIELD_LENGTH;
+  const goalB = meanA <= meanB ? FIELD_LENGTH : 0;
+
+  const lowConfidenceReasons = [];
+  if (projectedPlayers < lowConfidenceMinPlayers) lowConfidenceReasons.push(`Only ${projectedPlayers} projected players visible.`);
+  if (frame.detectionMode === 'interpolated') lowConfidenceReasons.push('Interpolated keyframe.');
+  if (sensitivities.length) {
+    const sortedSens = [...sensitivities].sort((a, b) => a - b);
+    const medSens = sortedSens[Math.floor(sortedSens.length / 2)];
+    if (medSens > lowConfidenceMaxSensitivity) lowConfidenceReasons.push(`High sensitivity (${medSens.toFixed(2)} m/px).`);
+  }
+  const confidence = lowConfidenceReasons.length === 0 ? 'high' : (lowConfidenceReasons.length === 1 ? 'medium' : 'low');
+
+  return {
+    frameIndex: frame.frameIndex,
+    projectedPlayers,
+    confidence,
+    lowConfidenceReasons,
+    teamA: shapeForTeam(byTeam['team-a'], goalA),
+    teamB: shapeForTeam(byTeam['team-b'], goalB),
+    ballSpeedKmh,
+    playerKinematics,
+  };
+}
+
+/** Immutably merge `sourceId` into `targetId` across a frame array (track-correction tool). */
+export function mergeTrackIds(frames, sourceId, targetId) {
+  if (!Array.isArray(frames) || !sourceId || !targetId || sourceId === targetId) {
+    throw new TypeError('Frames array and two distinct track IDs are required.');
+  }
+  let updatedObservations = 0;
+  const nextFrames = frames.map((frame) => {
+    let changed = false;
+    const observations = (frame.observations || []).map((obs) => {
+      if (obs.id !== sourceId) return obs;
+      changed = true;
+      updatedObservations += 1;
+      return { ...obs, id: targetId, correctedFromId: sourceId };
+    });
+    return changed ? { ...frame, observations } : frame;
+  });
+  return { frames: nextFrames, updatedObservations };
+}
+
+/** Immutably split `trackId` into `newTrackId` starting at `splitFrameIndex` (inclusive). */
+export function splitTrackAtFrame(frames, trackId, splitFrameIndex, newTrackId) {
+  if (!Array.isArray(frames) || !trackId || !newTrackId || trackId === newTrackId || !Number.isInteger(splitFrameIndex) || splitFrameIndex < 0) {
+    throw new TypeError('Frames array, track IDs, and non-negative splitFrameIndex are required.');
+  }
+  let splitObservations = 0;
+  const nextFrames = frames.map((frame) => {
+    if (!Number.isInteger(frame.frameIndex) || frame.frameIndex < splitFrameIndex) return frame;
+    let changed = false;
+    const observations = (frame.observations || []).map((obs) => {
+      if (obs.id !== trackId) return obs;
+      changed = true;
+      splitObservations += 1;
+      return { ...obs, id: newTrackId, splitFromId: trackId };
+    });
+    return changed ? { ...frame, observations } : frame;
+  });
+  return { frames: nextFrames, splitObservations };
+}
+
+/** Format remaining duration in seconds as human-readable ETA (e.g. `1h 12m`, `4m 30s`). */
+export function formatEtaSeconds(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) return 'n/a';
+  const total = Math.round(seconds);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  if (minutes > 0) return `${minutes}m ${secs}s`;
+  return `${secs}s`;
+}
+

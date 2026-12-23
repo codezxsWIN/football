@@ -20,9 +20,6 @@ from pathlib import Path
 try:
     import cv2
     import numpy as np
-    import torch
-    import ultralytics
-    from ultralytics import YOLO
 except ImportError as error:
     print(
         "Vision dependencies are missing. Create a virtual environment and install "
@@ -30,6 +27,54 @@ except ImportError as error:
         file=sys.stderr,
     )
     raise SystemExit(2) from error
+
+torch = None
+ultralytics = None
+YOLO = None
+
+
+def _ensure_ultralytics():
+    global torch, ultralytics, YOLO
+    if YOLO is not None:
+        return YOLO
+    import torch as _torch
+    import ultralytics as _ultralytics
+    from ultralytics import YOLO as _YOLO
+
+    torch = _torch
+    ultralytics = _ultralytics
+    YOLO = _YOLO
+    return YOLO
+
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from broadcast_camera import HybridHomographyTracker
+from broadcast_renderer import render_broadcast_frame
+from config_loader import load_config
+from speed_utils import (
+    PixelROI,
+    VideoFrameReader,
+    compute_pitch_roi,
+    detection_stride,
+    generate_tiles,
+    interpolate_frame_observations,
+    merge_tile_detections_nms,
+    parse_roi,
+)
+from tactical_metrics import compute_match_tactical_analytics
+from tracking_quality import (
+    BallKalmanTracker,
+    classify_four_groups,
+    extract_stripe_embedding,
+    extract_torso_color_feature,
+    load_lineup,
+    ocr_jersey_number_optional,
+    relink_fragmented_tracks,
+    resolve_player_identity,
+)
 
 
 PITCH = (105.0, 68.0)
@@ -466,11 +511,12 @@ def _find_class(names: dict[int, str], aliases: set[str]) -> set[int]:
     return {class_id for class_id, name in names.items() if name.strip().lower() in aliases}
 
 
-def load_yolo_model(model_argument: str) -> tuple[YOLO, Path]:
+def load_yolo_model(model_argument: str, device: str | None = None) -> tuple[object, Path]:
     candidate = Path(model_argument).expanduser()
     if candidate.is_file():
         weight_path = candidate.resolve()
-        return YOLO(str(weight_path)), weight_path
+        yolo_cls = _ensure_ultralytics()
+        return yolo_cls(str(weight_path)), weight_path
     if candidate.is_dir():
         model_path = candidate.resolve()
         if not any(model_path.glob("*.xml")) or not any(model_path.glob("*.bin")):
@@ -479,23 +525,158 @@ def load_yolo_model(model_argument: str) -> tuple[YOLO, Path]:
             importlib.metadata.version("openvino")
         except importlib.metadata.PackageNotFoundError as error:
             raise RuntimeError("OpenVINO model selected; install scripts/requirements-openvino.txt in the vision environment first.") from error
-        return YOLO(str(model_path)), model_path
+        # Prefer Ultralytics wrapper if already patched/loaded; otherwise use native OpenVINO runtime
+        # so OpenVINO GPU/CPU works even without PyTorch DLLs.
+        if YOLO is not None:
+            return YOLO(str(model_path)), model_path
+        try:
+            yolo_cls = _ensure_ultralytics()
+            return yolo_cls(str(model_path)), model_path
+        except (ImportError, OSError):
+            from openvino_detector import NativeOpenVINOYOLO
+
+            return NativeOpenVINOYOLO(model_path, device=device), model_path
     if candidate.name != model_argument or model_argument not in OFFICIAL_NAMED_DETECTION_WEIGHTS:
         raise FileNotFoundError("Use an existing local detection-weights file or an official Ultralytics YOLO11/YOLO26 detection size: n, s, m, l, or x.")
     cache = Path.home() / ".cache" / "touchline" / "weights"
     cache.mkdir(parents=True, exist_ok=True)
     weight_path = cache / model_argument
+    yolo_cls = _ensure_ultralytics()
     if weight_path.is_file():
-        return YOLO(str(weight_path)), weight_path
+        return yolo_cls(str(weight_path)), weight_path
     original_directory = Path.cwd()
     try:
         os.chdir(cache)
-        model = YOLO(model_argument)
+        model = yolo_cls(model_argument)
     finally:
         os.chdir(original_directory)
     if not weight_path.is_file():
         raise FileNotFoundError(f"Ultralytics did not create the expected model file at {weight_path}.")
     return model, weight_path
+
+
+def _detect_with_tiling_or_roi(
+    model: object,
+    frame: np.ndarray,
+    *,
+    roi: PixelROI,
+    tile_rows: int,
+    tile_cols: int,
+    persist: bool,
+    tracker: str,
+    classes: list[int],
+    conf: float,
+    imgsz: int,
+    device: str | None,
+) -> list[tuple[list[float], int, float, int | None]]:
+    """Run detection/tracking on full frame, cropped pitch ROI, or tiled ROI with NMS."""
+    height, width = frame.shape[:2]
+    is_full = roi.x1 == 0 and roi.y1 == 0 and roi.x2 == width and roi.y2 == height
+    if tile_rows <= 1 and tile_cols <= 1:
+        crop = frame if is_full else frame[roi.y1:roi.y2, roi.x1:roi.x2]
+        results = model.track(
+            crop,
+            persist=persist,
+            tracker=tracker,
+            classes=classes,
+            conf=conf,
+            imgsz=imgsz,
+            device=device,
+            verbose=False,
+        )
+        boxes = results[0].boxes
+        out: list[tuple[list[float], int, float, int | None]] = []
+        if boxes is not None and len(boxes):
+            xyxy = boxes.xyxy.cpu().numpy()
+            class_ids = boxes.cls.int().cpu().tolist()
+            scores = boxes.conf.cpu().numpy().tolist()
+            ids = boxes.id.int().cpu().tolist() if boxes.id is not None else [None] * len(boxes)
+            for coords, cid, sc, tid in zip(xyxy, class_ids, scores, ids):
+                mapped = [
+                    float(coords[0]) + roi.x1,
+                    float(coords[1]) + roi.y1,
+                    float(coords[2]) + roi.x1,
+                    float(coords[3]) + roi.y1,
+                ]
+                out.append((mapped, int(cid), float(sc), int(tid) if tid is not None else None))
+        return out
+
+    # Multi-tile inference for small/far players + cross-tile NMS + tracker update.
+    tiles = generate_tiles(roi, rows=tile_rows, cols=tile_cols, overlap_fraction=0.15)
+    raw_dets: list[dict] = []
+    for tile in tiles:
+        sub = frame[tile.y1:tile.y2, tile.x1:tile.x2]
+        if hasattr(model, "detect_raw"):
+            xyxy, cids, scs = model.detect_raw(sub, classes=classes, conf=conf)
+            for coords, cid, sc in zip(xyxy, cids, scs):
+                raw_dets.append({
+                    "boxXYXY": [
+                        float(coords[0]) + tile.x1,
+                        float(coords[1]) + tile.y1,
+                        float(coords[2]) + tile.x1,
+                        float(coords[3]) + tile.y1,
+                    ],
+                    "classId": int(cid),
+                    "confidence": float(sc),
+                })
+        else:
+            res = model.predict(sub, classes=classes, conf=conf, imgsz=imgsz, device=device, verbose=False)
+            boxes = res[0].boxes
+            if boxes is not None and len(boxes):
+                xyxy = boxes.xyxy.cpu().numpy()
+                cids = boxes.cls.int().cpu().tolist()
+                scs = boxes.conf.cpu().numpy().tolist()
+                for coords, cid, sc in zip(xyxy, cids, scs):
+                    raw_dets.append({
+                        "boxXYXY": [
+                            float(coords[0]) + tile.x1,
+                            float(coords[1]) + tile.y1,
+                            float(coords[2]) + tile.x1,
+                            float(coords[3]) + tile.y1,
+                        ],
+                        "classId": int(cid),
+                        "confidence": float(sc),
+                    })
+    merged = merge_tile_detections_nms(raw_dets, iou_threshold=0.5)
+    if not merged:
+        return []
+    if hasattr(model, "_tracker"):
+        if not persist:
+            model._tracker.reset()
+        arr_boxes = np.asarray([d["boxXYXY"] for d in merged], dtype=np.float64)
+        arr_cls = np.asarray([d["classId"] for d in merged], dtype=np.int32)
+        arr_sc = np.asarray([d["confidence"] for d in merged], dtype=np.float64)
+        tids = model._tracker.update(arr_boxes, arr_cls, arr_sc)
+        return [(d["boxXYXY"], d["classId"], d["confidence"], tid) for d, tid in zip(merged, tids)]
+    return [(d["boxXYXY"], d["classId"], d["confidence"], None) for d in merged]
+
+
+def _write_progress(
+    progress_path: Path,
+    *,
+    source_sha256: str,
+    start_frame: int,
+    processed: int,
+    target_frames: int,
+    chunks_completed: list[str],
+    elapsed_seconds: float,
+) -> None:
+    spf = (elapsed_seconds / processed) if processed > 0 else None
+    remaining = max(0, target_frames - processed)
+    eta = (remaining * spf) if spf is not None else None
+    payload = {
+        "schema": "touchline-run-progress-1.0",
+        "sourceSha256": source_sha256,
+        "startFrame": start_frame,
+        "framesProcessed": processed,
+        "targetFrames": target_frames,
+        "chunksCompleted": chunks_completed,
+        "elapsedSeconds": round(elapsed_seconds, 3),
+        "secondsPerFrame": round(spf, 5) if spf is not None else None,
+        "framesPerSecond": round(1.0 / spf, 4) if spf and spf > 0 else None,
+        "estimatedRemainingSeconds": round(eta, 2) if eta is not None else None,
+    }
+    progress_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
 def run(args: argparse.Namespace) -> dict:
@@ -505,16 +686,37 @@ def run(args: argparse.Namespace) -> dict:
         raise FileNotFoundError(f"Video not found: {video}")
     output = Path(args.output).resolve() if args.output else video.parent / f"{video.stem}-touchline"
     output.mkdir(parents=True, exist_ok=True)
-    capture = cv2.VideoCapture(str(video))
-    if not capture.isOpened():
-        raise ValueError(f"OpenCV could not open video: {video}")
-    fps = float(capture.get(cv2.CAP_PROP_FPS))
-    width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH))
-    height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    source_frame_count = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
+
+    config_path = getattr(args, "config", None)
+    config, config_sha256 = load_config(Path(config_path)) if config_path else (
+        load_config() if (Path(__file__).resolve().parents[1] / "touchline.config.json").is_file() else ({}, None)
+    )
+
+    start_frame = max(0, int(getattr(args, "start_frame", 0) or 0))
+    chunk_frames = max(0, int(getattr(args, "chunk_frames", 0) or 0))
+    resume = bool(getattr(args, "resume", False))
+    hwaccel = getattr(args, "hwaccel", None)
+    decode_backend = "opencv-cpu"
+
+    if hwaccel and hwaccel != "cpu":
+        reader = VideoFrameReader(video, hwaccel=hwaccel, start_frame=start_frame)
+        fps, width, height, source_frame_count = reader.fps, reader.width, reader.height, reader.frame_count
+        decode_backend = reader.decode_backend
+        capture = reader
+    else:
+        capture = cv2.VideoCapture(str(video))
+        if not capture.isOpened():
+            raise ValueError(f"OpenCV could not open video: {video}")
+        fps = float(capture.get(cv2.CAP_PROP_FPS))
+        width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        source_frame_count = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
+        if start_frame > 0:
+            capture.set(cv2.CAP_PROP_POS_FRAMES, start_frame)
     if not math.isfinite(fps) or fps <= 0 or width <= 0 or height <= 0:
         capture.release()
         raise ValueError("Video must expose finite frame rate and frame dimensions; inspect variable-frame-rate files with ffprobe first.")
+
     source_sha256 = sha256_file(video)
     shot_plans = None
     if args.shot_calibrations:
@@ -525,8 +727,9 @@ def run(args: argparse.Namespace) -> dict:
     else:
         matrix, calibration = choose_four_pitch_corners(video)
     expected_video_hash = calibration.get("sourceVideoSha256")
-    if expected_video_hash and expected_video_hash != source_sha256:
+    if expected_video_hash and expected_video_hash != source_sha256 and not getattr(args, "allow_calibration_reuse", False):
         raise ValueError("This fixed panorama calibration belongs to a different video file; do not reuse it on another clip.")
+
     if shot_plans:
         projector = None
         camera_model = "shot-indexed-manual-planar-homography"
@@ -539,8 +742,46 @@ def run(args: argparse.Namespace) -> dict:
     else:
         projector = (lambda u, v: project_point(matrix, u, v)) if matrix is not None else None
         camera_model = calibration.get("cameraModel", "manual-planar-homography")
+
+    # Speed options: pitch ROI crop, tiling, detect-fps stride
+    roi_spec = getattr(args, "roi", None)
+    crop_pitch_roi = bool(getattr(args, "crop_pitch_roi", False))
+    if roi_spec:
+        active_roi = parse_roi(roi_spec, width, height)
+    elif crop_pitch_roi and projector is not None:
+        active_roi = compute_pitch_roi(projector, width, height, PITCH, margin_px=int(config.get("speed", {}).get("pitchRoiMarginPx", 40)))
+    else:
+        active_roi = PixelROI(0, 0, width, height)
+    tile_rows = max(1, int(getattr(args, "tile_rows", 1) or 1))
+    tile_cols = max(1, int(getattr(args, "tile_cols", 1) or 1))
+    detect_fps = getattr(args, "detect_fps", None)
+    frame_stride = detection_stride(fps, detect_fps)
+
+    # Broadcast moving-camera mode + shot classifier
+    camera_mode = getattr(args, "camera_mode", "fixed") or "fixed"
+    hybrid_tracker = (
+        HybridHomographyTracker(
+            initial_homography=matrix,
+            reanchor_interval=int(getattr(args, "reanchor_interval", None) or config.get("camera", {}).get("reanchorIntervalFrames", 30)),
+            shot_classifier_enabled=bool(getattr(args, "shot_classifier", True)),
+        )
+        if camera_mode == "broadcast" and matrix is not None
+        else None
+    )
+
+    # Tracking quality options
+    use_ball_kalman = bool(getattr(args, "ball_kalman", False))
+    use_four_way_teams = bool(getattr(args, "four_way_teams", False))
+    use_reid = bool(getattr(args, "reid", False))
+    use_jersey_ocr = bool(getattr(args, "jersey_ocr", False))
+    lineup = load_lineup(Path(args.lineup).resolve()) if getattr(args, "lineup", None) else load_lineup(None)
+    ball_kalman = BallKalmanTracker(max_gap_frames=int(config.get("trackingQuality", {}).get("ballKalmanMaxGapFrames", 8))) if use_ball_kalman else None
+
     model_load_started = time.perf_counter()
-    model, weights_path = load_yolo_model(args.model)
+    try:
+        model, weights_path = load_yolo_model(args.model, device=args.device)
+    except TypeError:
+        model, weights_path = load_yolo_model(args.model)
     model_load_wall_seconds = time.perf_counter() - model_load_started
     weights_sha256, weights_bytes = model_artifact_identity(weights_path)
     is_openvino_model = weights_path.is_dir()
@@ -560,9 +801,40 @@ def run(args: argparse.Namespace) -> dict:
     ball_classes = _find_class(names, {"sports ball", "ball", "football"})
     if not person_classes:
         raise ValueError(f"No person/player class found in model names: {names}")
+
+    # Resumable chunks directory
+    chunks_dir = output / "chunks"
+    progress_path = output / "progress.json"
+    completed_chunk_files: list[str] = []
+    resumed_frames = 0
     raw_frames_path = output / ".analysis-frames.raw.ndjson"
     enriched_frames_path = output / ".analysis-frames.enriched.ndjson"
+
+    if chunk_frames > 0:
+        chunks_dir.mkdir(parents=True, exist_ok=True)
+        if resume and progress_path.is_file():
+            prev_progress = json.loads(progress_path.read_text(encoding="utf-8"))
+            if prev_progress.get("sourceSha256") == source_sha256:
+                for name in prev_progress.get("chunksCompleted", []):
+                    cp = chunks_dir / name
+                    if cp.is_file():
+                        completed_chunk_files.append(name)
+                        with cp.open("r", encoding="utf-8") as chunk_handle:
+                            resumed_frames += sum(1 for _ in chunk_handle)
+                if resumed_frames > 0:
+                    start_frame += resumed_frames
+                    if hasattr(capture, "set"):
+                        capture.set(cv2.CAP_PROP_POS_FRAMES, start_frame)
+                    else:
+                        capture.release()
+                        capture = VideoFrameReader(video, hwaccel=hwaccel or "auto", start_frame=start_frame)
+
     track_features_by_shot: dict[str, dict[str, list[list[float]]]] = {}
+    track_color_by_shot: dict[str, dict[str, list[dict]]] = {}
+    track_pitch_x_by_shot: dict[str, dict[str, list[float]]] = {}
+    track_reid_meta: dict[str, dict] = {}
+    track_jerseys: dict[str, str] = {}
+
     previous_signature = None
     stop_reason = None
     total_frames = 0
@@ -571,73 +843,129 @@ def run(args: argparse.Namespace) -> dict:
     projected_positions = 0
     active_shot_index = 0
     shot_boundaries = {shot["startFrame"]: index for index, shot in enumerate(shot_plans or [])}
-    print(f"Model {args.model} · tracker {args.tracker} · {width} × {height} · {fps:g} fps · device {args.device or 'auto'}")
+    target_total = args.max_frames if args.max_frames else max(1, source_frame_count - start_frame)
+    print(f"Model {args.model} · tracker {args.tracker} · {width} × {height} · {fps:g} fps · device {args.device or 'auto'} · decode {decode_backend} · stride {frame_stride}")
 
     inference_started = time.perf_counter()
+    pending_chunk_lines: list[str] = []
+    chunk_start_rel = resumed_frames
+    last_keyframe_record: dict | None = None
+    buffered_between_keyframes: list[tuple[int, float]] = []
+
     try:
         with raw_frames_path.open("w", encoding="utf-8", newline="\n") as raw_frames:
-          while True:
-            ok, frame = capture.read()
-            if not ok:
-                break
-            frame_index = total_frames
-            if args.max_frames and frame_index >= args.max_frames:
-                break
-            total_frames += 1
-            probe = cv2.cvtColor(cv2.resize(frame, (32, 18), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY).astype(np.float32)
-            cut_detected = False
-            if previous_signature is not None:
-                difference = np.abs(probe - previous_signature)
-                if float(difference.mean()) >= 34 and float((difference >= 28).mean()) >= 0.32:
-                    cut_detected = True
-            next_shot_index = declared_shot_boundary(shot_boundaries, frame_index, active_shot_index)
-            shot_boundary = next_shot_index is not None
-            if cut_detected and shot_plans and not shot_boundary:
-                stop_reason = f"Possible camera cut/view change at frame {frame_index} ({frame_index / fps:.3f} s) has no matching shot-calibration boundary; analysis stopped before this frame."
-                break
-            if cut_detected and not shot_plans:
-                stop_reason = f"Possible camera cut/view change at frame {frame_index} ({frame_index / fps:.3f} s); old calibration invalidated and this shot stopped."
-                break
-            reset_tracker = False
-            if shot_boundary:
-                active_shot_index = next_shot_index
-                reset_tracker = True
-            active_shot = shot_plans[active_shot_index] if shot_plans else None
-            if active_shot:
-                active_matrix = active_shot["matrix"]
-                active_calibration = active_shot["calibration"]
-                projector = lambda u, v, h=active_matrix: project_point(h, u, v)
-                frame_camera_model = active_calibration["cameraModel"]
-                frame_calibration_version = active_calibration["version"]
-                frame_shot_id = active_shot["id"]
-            else:
-                active_calibration = calibration
-                frame_camera_model = camera_model
-                frame_calibration_version = calibration.get("version")
-                frame_shot_id = None
-            previous_signature = probe
+            # Copy already-completed chunks when resuming
+            for cname in completed_chunk_files:
+                with (chunks_dir / cname).open("r", encoding="utf-8") as cf:
+                    for line in cf:
+                        raw_frames.write(line)
+                        processed_frame_count += 1
 
-            results = model.track(
-                frame,
-                # A declared shot boundary drops every prior view's tracker
-                # state before processing the first frame under its calibration.
-                persist=not reset_tracker,
-                tracker=args.tracker,
-                classes=sorted(person_classes | ball_classes),
-                conf=args.confidence,
-                imgsz=args.image_size,
-                device=args.device or None,
-                verbose=False,
-            )
-            result = results[0]
-            observations = []
-            boxes = result.boxes
-            if boxes is not None and len(boxes):
-                xyxy = boxes.xyxy.cpu().numpy()
-                class_ids = boxes.cls.int().cpu().tolist()
-                scores = boxes.conf.cpu().numpy().tolist()
-                ids = boxes.id.int().cpu().tolist() if boxes.id is not None else [None] * len(boxes)
-                for detection_index, (coordinates, class_id, score, raw_track_id) in enumerate(zip(xyxy, class_ids, scores, ids)):
+            def emit_frame_record(rec: dict) -> None:
+                nonlocal processed_frame_count, chunk_start_rel
+                serialized = json.dumps(rec, separators=(",", ":")) + "\n"
+                raw_frames.write(serialized)
+                processed_frame_count += 1
+                if chunk_frames > 0:
+                    pending_chunk_lines.append(serialized)
+                    if len(pending_chunk_lines) >= chunk_frames:
+                        cname = f"chunk_{chunk_start_rel:06d}_{processed_frame_count - 1:06d}.ndjson"
+                        (chunks_dir / cname).write_text("".join(pending_chunk_lines), encoding="utf-8")
+                        completed_chunk_files.append(cname)
+                        pending_chunk_lines.clear()
+                        chunk_start_rel = processed_frame_count
+                        _write_progress(
+                            progress_path,
+                            source_sha256=source_sha256,
+                            start_frame=start_frame,
+                            processed=processed_frame_count,
+                            target_frames=target_total,
+                            chunks_completed=completed_chunk_files,
+                            elapsed_seconds=time.perf_counter() - inference_started,
+                        )
+
+            while True:
+                ok, frame = capture.read()
+                if not ok or frame is None:
+                    break
+                frame_index = total_frames
+                source_frame_idx = start_frame + frame_index
+                if args.max_frames and (resumed_frames + frame_index) >= args.max_frames:
+                    break
+                total_frames += 1
+
+                # Keyframe skipping for --detect-fps (e.g. 5 fps -> interpolate 25 fps)
+                if frame_stride > 1 and (frame_index % frame_stride != 0):
+                    buffered_between_keyframes.append((resumed_frames + frame_index, source_frame_idx / fps))
+                    continue
+
+                probe = cv2.cvtColor(cv2.resize(frame, (32, 18), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY).astype(np.float32)
+                cut_detected = False
+                if previous_signature is not None:
+                    difference = np.abs(probe - previous_signature)
+                    if float(difference.mean()) >= 34 and float((difference >= 28).mean()) >= 0.32:
+                        cut_detected = True
+
+                next_shot_index = declared_shot_boundary(shot_boundaries, source_frame_idx, active_shot_index)
+                shot_boundary = next_shot_index is not None
+                if hybrid_tracker is None:
+                    if cut_detected and shot_plans and not shot_boundary:
+                        stop_reason = f"Possible camera cut/view change at frame {source_frame_idx} ({source_frame_idx / fps:.3f} s) has no matching shot-calibration boundary; analysis stopped before this frame."
+                        break
+                    if cut_detected and not shot_plans:
+                        stop_reason = f"Possible camera cut/view change at frame {source_frame_idx} ({source_frame_idx / fps:.3f} s); old calibration invalidated and this shot stopped."
+                        break
+
+                reset_tracker = bool(shot_boundary or (hybrid_tracker is not None and cut_detected))
+                if shot_boundary:
+                    active_shot_index = next_shot_index
+                active_shot = shot_plans[active_shot_index] if shot_plans else None
+                if active_shot:
+                    active_matrix = active_shot["matrix"]
+                    active_calibration = active_shot["calibration"]
+                    frame_projector = lambda u, v, h=active_matrix: project_point(h, u, v)
+                    frame_camera_model = active_calibration["cameraModel"]
+                    frame_calibration_version = active_calibration["version"]
+                    frame_shot_id = active_shot["id"]
+                else:
+                    frame_projector = projector
+                    frame_camera_model = camera_model
+                    frame_calibration_version = calibration.get("version")
+                    frame_shot_id = None
+                previous_signature = probe
+
+                raw_detections = _detect_with_tiling_or_roi(
+                    model,
+                    frame,
+                    roi=active_roi,
+                    tile_rows=tile_rows,
+                    tile_cols=tile_cols,
+                    persist=not reset_tracker,
+                    tracker=args.tracker,
+                    classes=sorted(person_classes | ball_classes),
+                    conf=args.confidence,
+                    imgsz=args.image_size,
+                    device=args.device or None,
+                )
+
+                # Broadcast moving-camera hybrid homography + shot classifier
+                cam_state = None
+                if hybrid_tracker is not None:
+                    all_boxes = [[int(round(c)) for c in d[0]] for d in raw_detections]
+                    cam_state = hybrid_tracker.update(frame, all_boxes)
+                    if cam_state.projectable and cam_state.homography is not None:
+                        h_mat = cam_state.homography
+                        frame_projector = lambda u, v, h=h_mat: project_point(h, u, v)
+                        frame_camera_model = "hybrid-broadcast-homography"
+                        frame_calibration_version = cam_state.calibration_version
+                    else:
+                        frame_projector = None
+                        frame_camera_model = f"broadcast-{cam_state.shot_type}"
+                        frame_calibration_version = None
+
+                observations = []
+                ball_dets_for_kalman = []
+                for coordinates, class_id, score, raw_track_id in raw_detections:
                     class_name = names.get(int(class_id), f"class-{class_id}")
                     is_person = int(class_id) in person_classes
                     is_ball = int(class_id) in ball_classes
@@ -645,11 +973,27 @@ def run(args: argparse.Namespace) -> dict:
                         continue
                     x1, y1, x2, y2 = [max(0, int(round(value))) for value in coordinates]
                     x2, y2 = min(width - 1, x2), min(height - 1, y2)
+                    if is_ball and ball_kalman is not None:
+                        # Reject spare balls outside the 105 x 68 m pitch so in-play ball tracking is never hijacked
+                        if frame_projector is not None:
+                            cand_gp = [(x1 + x2) / 2.0, float(y2)]
+                            cand_proj = tcap_project(
+                                frame_projector, cand_gp, (width, height),
+                                camera_model=frame_camera_model, calibration_version=frame_calibration_version,
+                            )
+                            if cand_proj.get("status") != "projected":
+                                continue
+                        ball_dets_for_kalman.append({"boxXYXY": [x1, y1, x2, y2], "confidence": float(score)})
+                        continue
+
                     track_id = f"{('P' if is_person else 'B')}{int(raw_track_id):04d}" if raw_track_id is not None else None
                     if track_id and shot_plans and len(shot_plans) > 1:
                         track_id = f"{frame_shot_id}-{track_id}"
                     ground_point = [(x1 + x2) / 2, float(y2)] if is_person else None
-                    projection = tcap_project(projector, ground_point, (width, height), camera_model=frame_camera_model, calibration_version=frame_calibration_version) if ground_point else {
+                    projection = tcap_project(
+                        frame_projector, ground_point, (width, height),
+                        camera_model=frame_camera_model, calibration_version=frame_calibration_version,
+                    ) if ground_point else {
                         "imagePoint": {"u": (x1 + x2) / 2, "v": (y1 + y2) / 2},
                         "cameraModel": frame_camera_model,
                         "calibrationVersion": frame_calibration_version,
@@ -675,24 +1019,129 @@ def run(args: argparse.Namespace) -> dict:
                         person_positions += 1
                         projected_positions += int(projection["status"] == "projected")
                     if track_id and is_person:
+                        feature_shot = frame_shot_id or "single-shot"
                         feature = torso_feature(frame, [x1, y1, x2, y2])
                         if feature:
-                            feature_shot = frame_shot_id or "single-shot"
                             feature_samples = track_features_by_shot.setdefault(feature_shot, {}).setdefault(track_id, [])
                             if len(feature_samples) < 30:
                                 feature_samples.append(feature)
-            frame_record = {"frameIndex": frame_index, "timeSeconds": frame_index / fps, "observations": observations}
-            if frame_shot_id:
-                frame_record["cameraShotId"] = frame_shot_id
-                frame_record["shotBoundary"] = bool(shot_boundary)
-                frame_record["cutDetectedAtBoundary"] = bool(cut_detected and shot_boundary)
-            raw_frames.write(json.dumps(frame_record, separators=(",", ":")) + "\n")
-            processed_frame_count += 1
-            if frame_index % max(1, int(fps * 2)) == 0:
-                print(f"Processed frame {frame_index}/{source_frame_count or '?'}")
+                        if use_four_way_teams:
+                            cfeat = extract_torso_color_feature(frame, [x1, y1, x2, y2])
+                            if cfeat:
+                                csamples = track_color_by_shot.setdefault(feature_shot, {}).setdefault(track_id, [])
+                                if len(csamples) < 30:
+                                    csamples.append(cfeat)
+                            if projection["status"] == "projected" and projection["pitchPointMetres"]:
+                                track_pitch_x_by_shot.setdefault(feature_shot, {}).setdefault(track_id, []).append(
+                                    float(projection["pitchPointMetres"]["x"])
+                                )
+                        if use_reid:
+                            emb = extract_stripe_embedding(frame, [x1, y1, x2, y2])
+                            pt_m = (
+                                (float(projection["pitchPointMetres"]["x"]), float(projection["pitchPointMetres"]["y"]))
+                                if projection["status"] == "projected" and projection["pitchPointMetres"]
+                                else None
+                            )
+                            rec_t = source_frame_idx / fps
+                            meta_t = track_reid_meta.get(track_id)
+                            if meta_t is None:
+                                track_reid_meta[track_id] = {
+                                    "startTime": rec_t, "endTime": rec_t,
+                                    "startPitch": pt_m, "endPitch": pt_m,
+                                    "embedding": emb, "cameraShotId": frame_shot_id,
+                                }
+                            else:
+                                meta_t["endTime"] = rec_t
+                                if pt_m is not None:
+                                    meta_t["endPitch"] = pt_m
+                                if emb is not None:
+                                    if meta_t["embedding"] is None:
+                                        meta_t["embedding"] = emb
+                                    else:
+                                        blended = 0.8 * meta_t["embedding"] + 0.2 * emb
+                                        nrm = float(np.linalg.norm(blended))
+                                        if nrm > 1e-8:
+                                            meta_t["embedding"] = blended / nrm
+                        if use_jersey_ocr and track_id not in track_jerseys:
+                            num = ocr_jersey_number_optional(frame, [x1, y1, x2, y2])
+                            if num:
+                                track_jerseys[track_id] = num
+
+                # Ball Kalman tracker update (fills short gaps with explicit kalman-predicted state)
+                if ball_kalman is not None:
+                    bstate = ball_kalman.update(ball_dets_for_kalman, (height, width))
+                    if bstate is not None:
+                        bx1, by1, bx2, by2 = bstate.box_xyxy
+                        ball_gp = [float(bstate.center[0]), float(by2)]
+                        ball_proj = tcap_project(
+                            frame_projector, ball_gp, (width, height),
+                            camera_model=frame_camera_model, calibration_version=frame_calibration_version,
+                        )
+                        ball_proj["ballGroundEstimated"] = True
+                        observations.append({
+                            "id": "B0001",
+                            "class": "ball",
+                            "className": "sports ball",
+                            "trackState": bstate.state,
+                            "confidence": float(bstate.confidence),
+                            "boxXYXY": bstate.box_xyxy,
+                            "imageGroundPoint": ball_gp,
+                            "projection": ball_proj,
+                            "teamCluster": None,
+                        })
+
+                out_frame_index = resumed_frames + frame_index
+                frame_record = {
+                    "frameIndex": out_frame_index,
+                    "sourceFrameIndex": source_frame_idx,
+                    "timeSeconds": source_frame_idx / fps,
+                    "detectionMode": "observed",
+                    "observations": observations,
+                }
+                if frame_shot_id:
+                    frame_record["cameraShotId"] = frame_shot_id
+                    frame_record["shotBoundary"] = bool(shot_boundary)
+                    frame_record["cutDetectedAtBoundary"] = bool(cut_detected and shot_boundary)
+                if cam_state is not None:
+                    frame_record["cameraShotType"] = cam_state.shot_type
+                    frame_record["homographySource"] = cam_state.homography_source
+                    frame_record["flowInliers"] = cam_state.flow_inliers
+                    frame_record["estimatedDriftPx"] = cam_state.estimated_drift_px
+
+                # Emit interpolated intermediate frames if --detect-fps skipped them
+                if buffered_between_keyframes and last_keyframe_record is not None:
+                    max_interp_gap = float(config.get("speed", {}).get("maxInterpolationGapSeconds", 0.25))
+                    for mid_idx, mid_t in buffered_between_keyframes:
+                        emit_frame_record(
+                            interpolate_frame_observations(last_keyframe_record, frame_record, mid_idx, mid_t, max_gap_seconds=max_interp_gap)
+                        )
+                    buffered_between_keyframes.clear()
+
+                emit_frame_record(frame_record)
+                last_keyframe_record = frame_record
+                if frame_index % max(1, int(fps * 2)) == 0:
+                    print(f"Processed frame {out_frame_index}/{target_total or '?'}")
+
+            # Flush trailing partial chunk
+            if chunk_frames > 0 and pending_chunk_lines:
+                cname = f"chunk_{chunk_start_rel:06d}_{processed_frame_count - 1:06d}.ndjson"
+                (chunks_dir / cname).write_text("".join(pending_chunk_lines), encoding="utf-8")
+                completed_chunk_files.append(cname)
+                pending_chunk_lines.clear()
+                _write_progress(
+                    progress_path,
+                    source_sha256=source_sha256,
+                    start_frame=start_frame,
+                    processed=processed_frame_count,
+                    target_frames=target_total,
+                    chunks_completed=completed_chunk_files,
+                    elapsed_seconds=time.perf_counter() - inference_started,
+                )
     finally:
         capture.release()
+
     decode_and_inference_wall_seconds = time.perf_counter() - inference_started
+    seconds_per_frame = (decode_and_inference_wall_seconds / processed_frame_count) if processed_frame_count > 0 else None
     resolved_device_name = resolved_inference_device(model)
     accelerator_name = None
     if "GPU" in resolved_device_name.upper() and "CUDA" not in resolved_device_name.upper():
@@ -705,52 +1154,104 @@ def run(args: argparse.Namespace) -> dict:
                     accelerator_name = core.get_property(device, "FULL_DEVICE_NAME")
         except (ImportError, RuntimeError, ValueError):
             pass
-    elif "CUDA" in resolved_device_name.upper() and torch.cuda.is_available():
+    elif torch is not None and "CUDA" in resolved_device_name.upper() and torch.cuda.is_available():
         cuda_index = getattr(getattr(model.predictor, "device", None), "index", None)
         accelerator_name = torch.cuda.get_device_name(cuda_index)
 
-    team_by_track = {}
-    for shot_features in track_features_by_shot.values():
-        team_by_track.update(cluster_teams(shot_features))
+    # Optional OSNet-style Re-ID relinking
+    reid_remap = (
+        relink_fragmented_tracks(
+            track_reid_meta,
+            cosine_threshold=float(config.get("trackingQuality", {}).get("reidCosineThreshold", 0.72)),
+            max_gap_seconds=float(config.get("trackingQuality", {}).get("reidMaxGapSeconds", 4.0)),
+        )
+        if use_reid
+        else {}
+    )
+
+    # Team clustering (4-way when enabled, deterministic 2-cluster otherwise)
+    team_by_track: dict[str, str] = {}
+    if use_four_way_teams and track_color_by_shot:
+        for shot_key, color_map in track_color_by_shot.items():
+            team_by_track.update(classify_four_groups(color_map, track_pitch_x_by_shot.get(shot_key)))
+    else:
+        for shot_features in track_features_by_shot.values():
+            team_by_track.update(cluster_teams(shot_features))
+
     output_format = getattr(args, "format", "auto")
     json_frame_limit = getattr(args, "json_frame_limit", 3000)
     storage_format = "ndjson" if output_format == "ndjson" or (output_format == "auto" and processed_frame_count > json_frame_limit) else "json-array"
     short_frames: list[dict] | None = [] if storage_format == "json-array" else None
+    all_enriched_for_metrics: list[dict] = []
     with raw_frames_path.open("r", encoding="utf-8") as raw_frames, enriched_frames_path.open("w", encoding="utf-8", newline="\n") as enriched_frames:
         for line in raw_frames:
             frame_record = json.loads(line)
             for observation in frame_record["observations"]:
                 if observation["class"] == "person" and observation["id"]:
-                    observation["teamCluster"] = team_by_track.get(observation["id"], "unknown")
+                    canonical_id = reid_remap.get(observation["id"], observation["id"])
+                    observation["id"] = canonical_id
+                    team_label = team_by_track.get(canonical_id, "unknown")
+                    observation["teamCluster"] = team_label
+                    ident = resolve_player_identity(canonical_id, team_label, track_jerseys.get(canonical_id), lineup)
+                    if ident["displayName"]:
+                        observation["displayName"] = ident["displayName"]
+                    if ident["jerseyNumber"]:
+                        observation["jerseyNumber"] = ident["jerseyNumber"]
             enriched_frames.write(json.dumps(frame_record, separators=(",", ":")) + "\n")
             if short_frames is not None:
                 short_frames.append(frame_record)
+            if processed_frame_count <= 6000:
+                all_enriched_for_metrics.append(frame_record)
+
+    tactical_metrics_doc = None
+    if all_enriched_for_metrics:
+        tactical_metrics_doc = compute_match_tactical_analytics(all_enriched_for_metrics, config=config.get("metrics"))
+        (output / "tactical_metrics.json").write_text(json.dumps(tactical_metrics_doc, indent=2) + "\n", encoding="utf-8")
+
+    try:
+        ultralytics_ver = ultralytics.__version__ if ultralytics is not None else importlib.metadata.version("ultralytics")
+    except importlib.metadata.PackageNotFoundError:
+        ultralytics_ver = None
+
     metadata = {
         "schema": "touchline-video-analysis-1.0",
-        "source": {"filename": video.name, "sizeBytes": video.stat().st_size, "sha256": source_sha256, "edgeFingerprintSha256": edge_fingerprint(video), "width": width, "height": height, "fps": fps, "sourceFrameCount": source_frame_count},
+        "source": {
+            "filename": video.name, "sizeBytes": video.stat().st_size, "sha256": source_sha256,
+            "edgeFingerprintSha256": edge_fingerprint(video), "width": width, "height": height,
+            "fps": fps, "sourceFrameCount": source_frame_count, "startFrame": start_frame,
+        },
         "processing": {
-            "detector": "Ultralytics YOLO",
+            "detector": "OpenVINO Native YOLO" if (is_openvino_model and torch is None) else "Ultralytics YOLO",
             "model": args.model,
             "modelFormat": "OpenVINO IR directory" if is_openvino_model else "Ultralytics checkpoint",
             "inferenceBackend": "OpenVINO" if is_openvino_model else "PyTorch",
-            "ultralyticsVersion": ultralytics.__version__,
+            "decodeBackend": decode_backend,
+            "ultralyticsVersion": ultralytics_ver,
             "weightsSha256": weights_sha256,
             "weightsBytes": weights_bytes,
             "openvinoVersion": importlib.metadata.version("openvino") if is_openvino_model else None,
-            "modelLicense": "AGPL-3.0 by default; weights are downloaded by Ultralytics and not bundled by Touchline",
+            "configSha256": config_sha256,
+            "modelLicense": "AGPL-3.0 by default; weights are downloaded locally and not bundled by Touchline",
             "tracker": args.tracker,
-            "trackerSource": "Ultralytics track mode",
+            "trackerSource": "Native ByteTrack-style tracker" if (is_openvino_model and torch is None) else "Ultralytics track mode",
             "inferenceImageSize": args.image_size,
             "confidenceThreshold": args.confidence,
             "device": args.device or "auto",
             "deviceResolved": resolved_device_name,
-            "teamClassification": "deterministic two-cluster torso-colour grouping; output names Team A / Team B are arbitrary, never official home/away labels",
-            "ballProjection": "unavailable without a supported ground-contact/height estimate",
-            "cameraCutPolicy": "No camera-pose estimation. Shot-indexed mode uses an explicit source-bound calibration and resets tracker IDs at every declared boundary; an unconfigured detected cut stops analysis before the new frame.",
+            "pitchRoi": active_roi.as_list(),
+            "tileGrid": [tile_rows, tile_cols],
+            "detectFps": detect_fps or fps,
+            "detectionStride": frame_stride,
+            "cameraMode": camera_mode,
+            "reidMerges": len(reid_remap),
+            "teamClassification": "four-way torso-colour + spatial GK/referee grouping (anonymous clusters)" if use_four_way_teams else "deterministic two-cluster torso-colour grouping; output names Team A / Team B are arbitrary, never official home/away labels",
+            "ballProjection": "2D Kalman gap-filling with ground-estimated flag" if use_ball_kalman else "unavailable without a supported ground-contact/height estimate",
+            "cameraCutPolicy": "Hybrid optical-flow + pitch re-anchor with shot classifier and luma cut reset." if hybrid_tracker else "No camera-pose estimation. Shot-indexed mode uses an explicit source-bound calibration and resets tracker IDs at every declared boundary; an unconfigured detected cut stops analysis before the new frame.",
             "shotCalibrationSha256": sha256_file(Path(args.shot_calibrations).resolve()) if args.shot_calibrations else None,
             "modelLoadWallSeconds": model_load_wall_seconds,
             "decodeAndInferenceWallSeconds": decode_and_inference_wall_seconds,
             "decodeAndInferenceFramesPerSecond": processed_frame_count / decode_and_inference_wall_seconds if decode_and_inference_wall_seconds > 0 else None,
+            "secondsPerFrame": seconds_per_frame,
         },
         "calibration": calibration,
         "pitch": {"lengthMetres": PITCH[0], "widthMetres": PITCH[1], "origin": calibration.get("pitchOrigin", "top-left")},
@@ -758,12 +1259,20 @@ def run(args: argparse.Namespace) -> dict:
         "durationProcessedSeconds": (processed_frame_count / fps) if fps else 0,
         "frameStorage": storage_format,
         "runManifest": "run-manifest.json",
+        "tacticalMetricsFile": "tactical_metrics.json" if tactical_metrics_doc is not None else None,
         "stoppedAtCameraChange": stop_reason,
-        "tracks": {track_id: {"teamCluster": team_by_track.get(track_id, "unknown"), "colourSamples": len(features)} for shot_features in track_features_by_shot.values() for track_id, features in shot_features.items()},
+        "tracks": {
+            track_id: {"teamCluster": team_by_track.get(track_id, "unknown"), "colourSamples": len(features)}
+            for shot_features in track_features_by_shot.values()
+            for track_id, features in shot_features.items()
+        },
     }
     export_started = time.perf_counter()
     try:
-        annotated_path = write_annotated_video(video, output, metadata, args, enriched_frames_path)
+        skip_annotated = bool(getattr(args, "no_annotated_video", False))
+        annotated_path = None if skip_annotated else write_annotated_video(
+            video, output, metadata, args, enriched_frames_path, tactical_metrics=tactical_metrics_doc
+        )
         metadata["annotatedVideo"] = annotated_path.name if annotated_path else None
         if storage_format == "ndjson":
             result_path = output / "analysis.ndjson"
@@ -782,31 +1291,41 @@ def run(args: argparse.Namespace) -> dict:
         artifacts = [{"path": result_path.name, "sizeBytes": result_path.stat().st_size}]
         if annotated_path and annotated_path.is_file():
             artifacts.append({"path": annotated_path.name, "sizeBytes": annotated_path.stat().st_size})
+        if (output / "tactical_metrics.json").is_file():
+            artifacts.append({"path": "tactical_metrics.json", "sizeBytes": (output / "tactical_metrics.json").stat().st_size})
         manifest = {
             "schema": "touchline-video-run-manifest-1.0",
             "sourceSha256": source_sha256,
+            "configSha256": config_sha256,
             "configuration": {
                 "model": args.model,
                 "weightsSha256": metadata["processing"]["weightsSha256"],
                 "tracker": args.tracker,
                 "device": args.device or "auto",
                 "deviceResolved": resolved_device_name,
+                "decodeBackend": decode_backend,
                 "imageSize": args.image_size,
                 "confidence": args.confidence,
+                "startFrame": start_frame,
                 "sourceFrameCount": source_frame_count,
                 "framesProcessed": processed_frame_count,
                 "sourceFps": fps,
-            "pitchOrigin": calibration.get("pitchOrigin", "top-left"),
+                "detectFps": detect_fps or fps,
+                "pitchRoi": active_roi.as_list(),
+                "tileGrid": [tile_rows, tile_cols],
+                "cameraMode": camera_mode,
+                "chunkFrames": chunk_frames,
+                "pitchOrigin": calibration.get("pitchOrigin", "top-left"),
             },
             "environment": {
                 "python": platform.python_version(),
                 "platform": platform.platform(),
                 "cpuModel": platform.processor() or None,
-                "torch": torch.__version__,
-                "cudaAvailable": torch.cuda.is_available(),
+                "torch": torch.__version__ if torch is not None else "not-loaded",
+                "cudaAvailable": bool(torch.cuda.is_available()) if torch is not None else False,
                 "acceleratorModel": accelerator_name,
                 "opencv": cv2.__version__,
-                "ultralytics": ultralytics.__version__,
+                "ultralytics": ultralytics_ver,
                 "openvino": importlib.metadata.version("openvino") if is_openvino_model else None,
                 "numpy": np.__version__,
             },
@@ -814,6 +1333,7 @@ def run(args: argparse.Namespace) -> dict:
                 "modelLoadWallSeconds": model_load_wall_seconds,
                 "decodeAndInferenceWallSeconds": decode_and_inference_wall_seconds,
                 "decodeAndInferenceFramesPerSecond": processed_frame_count / decode_and_inference_wall_seconds if decode_and_inference_wall_seconds > 0 else None,
+                "secondsPerFrame": seconds_per_frame,
                 "artifactExportWallSeconds": export_wall_seconds,
                 "totalWallSeconds": time.perf_counter() - run_started,
             },
@@ -828,14 +1348,25 @@ def run(args: argparse.Namespace) -> dict:
         raw_frames_path.unlink(missing_ok=True)
         enriched_frames_path.unlink(missing_ok=True)
     print(f"Wrote {result_path}")
-    print(f"{person_positions} observed person detections · {projected_positions} valid pitch projections · {len(team_by_track)} colour-grouped IDs")
+    spf_str = f"{seconds_per_frame:.4f} s/frame" if seconds_per_frame is not None else "n/a"
+    print(f"{person_positions} observed person detections · {projected_positions} valid pitch projections · {len(team_by_track)} colour-grouped IDs · {spf_str}")
     if stop_reason:
         print(stop_reason, file=sys.stderr)
     return metadata
 
 
-def write_annotated_video(video: Path, output: Path, metadata: dict, args: argparse.Namespace, frames_path: Path) -> Path | None:
+def write_annotated_video(
+    video: Path,
+    output: Path,
+    metadata: dict,
+    args: argparse.Namespace,
+    frames_path: Path,
+    tactical_metrics: dict | None = None,
+) -> Path | None:
     capture = cv2.VideoCapture(str(video))
+    start_frame = int(metadata.get("source", {}).get("startFrame", 0) or 0)
+    if start_frame > 0:
+        capture.set(cv2.CAP_PROP_POS_FRAMES, start_frame)
     temporary = output / "annotated-opencv.mp4"
     final_path = output / "annotated.mp4"
     source = metadata["source"]
@@ -843,21 +1374,34 @@ def write_annotated_video(video: Path, output: Path, metadata: dict, args: argpa
     if not writer.isOpened():
         capture.release()
         return None
-    color_map = {"team-a": (210, 221, 232), "team-b": (91, 119, 237), "unknown": (64, 241, 200)}
+    overlay_style = getattr(args, "overlay_style", "boxes") or "boxes"
+    pitch_origin = metadata.get("pitch", {}).get("origin", "top-left")
+    metrics_by_frame = {
+        fm["frameIndex"]: fm for fm in (tactical_metrics or {}).get("frames", [])
+    }
+    color_map = {"team-a": (210, 221, 232), "team-b": (91, 119, 237), "goalkeeper": (72, 206, 240), "referee": (180, 180, 185), "unknown": (64, 241, 200)}
     with frames_path.open("r", encoding="utf-8") as frames_file:
         for line in frames_file:
             frame_record = json.loads(line)
             ok, frame = capture.read()
             if not ok:
                 break
-            for item in frame_record["observations"]:
-                x1, y1, x2, y2 = item["boxXYXY"]
-                team = item.get("teamCluster") or "unknown"
-                color = color_map[team]
-                cv2.rectangle(frame, (x1, y1), (x2, y2), color, max(1, round(source["width"] / 1200)))
-                label = f"{item['id'] or 'untracked'} · {team} · {item['confidence']:.2f}"
-                cv2.putText(frame, label, (x1, max(18, y1 - 6)), cv2.FONT_HERSHEY_SIMPLEX, max(0.45, source["width"] / 3000), color, 1, cv2.LINE_AA)
-            cv2.putText(frame, f"Touchline · {frame_record['timeSeconds']:.2f}s · observed detections", (20, 36), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (255, 255, 255), 2, cv2.LINE_AA)
+            if overlay_style == "broadcast":
+                frame = render_broadcast_frame(
+                    frame,
+                    frame_record,
+                    metrics_by_frame.get(frame_record["frameIndex"]),
+                    pitch_origin=pitch_origin,
+                )
+            else:
+                for item in frame_record["observations"]:
+                    x1, y1, x2, y2 = item["boxXYXY"]
+                    team = item.get("teamCluster") or "unknown"
+                    color = color_map.get(team, color_map["unknown"])
+                    cv2.rectangle(frame, (x1, y1), (x2, y2), color, max(1, round(source["width"] / 1200)))
+                    label = f"{item.get('displayName') or item['id'] or 'untracked'} · {team} · {item['confidence']:.2f}"
+                    cv2.putText(frame, label, (x1, max(18, y1 - 6)), cv2.FONT_HERSHEY_SIMPLEX, max(0.45, source["width"] / 3000), color, 1, cv2.LINE_AA)
+                cv2.putText(frame, f"Touchline · {frame_record['timeSeconds']:.2f}s · observed detections", (20, 36), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (255, 255, 255), 2, cv2.LINE_AA)
             writer.write(frame)
     writer.release()
     capture.release()
@@ -874,15 +1418,36 @@ def write_annotated_video(video: Path, output: Path, metadata: dict, args: argpa
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("video", help="Path to a local, rights-cleared football video")
+    parser.add_argument("--config", help="Optional path to touchline.config.json")
     parser.add_argument("--model", default="yolo26s.pt", help="Ultralytics YOLO11/YOLO26 checkpoint (default yolo26s.pt) or a local OpenVINO IR directory")
     parser.add_argument("--tracker", choices=("bytetrack.yaml", "botsort.yaml"), default="bytetrack.yaml", help="ByteTrack baseline or BoT-SORT for ID association on moving-camera footage")
     parser.add_argument("--calibration", help="JSON with matching imagePoints and pitchPointsMetres; at least four pairs, >4 uses OpenCV RANSAC")
+    parser.add_argument("--allow-calibration-reuse", action="store_true", help="Allow reusing a matching fixed-panorama camera calibration on a longer clip from the same match")
     parser.add_argument("--shot-calibrations", help="Source-hash-bound JSON schedule with one manual planar calibration and frame range per camera shot")
     parser.add_argument("--output", help="Output directory; defaults to <video>-touchline beside the input")
-    parser.add_argument("--device", help="Optional device selector: cpu, CUDA index (0), or xpu for an OpenVINO Intel GPU")
+    parser.add_argument("--device", help="Optional device selector: cpu, CUDA index (0), or xpu/GPU for an OpenVINO Intel GPU")
     parser.add_argument("--confidence", type=float, default=0.25)
     parser.add_argument("--image-size", type=int, default=1600, help="Inference image side length in pixels, default: 1600")
+    parser.add_argument("--start-frame", type=int, default=0, help="Source frame index to start processing from")
     parser.add_argument("--max-frames", type=int, default=0, help="Optional frame cap for a short, reviewed analysis pass")
+    parser.add_argument("--chunk-frames", type=int, default=0, help="Write resumable NDJSON chunks every N frames (0 disables chunking)")
+    parser.add_argument("--resume", action="store_true", help="Resume an interrupted chunked run from output/progress.json")
+    parser.add_argument("--crop-pitch-roi", action="store_true", help="Crop panorama/wide frame to valid pitch ROI before detection")
+    parser.add_argument("--roi", help="Explicit pixel ROI crop x1,y1,x2,y2 before detection")
+    parser.add_argument("--tile-rows", type=int, default=1, help="Number of vertical tiles for small-player detection")
+    parser.add_argument("--tile-cols", type=int, default=1, help="Number of horizontal tiles for small-player detection")
+    parser.add_argument("--detect-fps", type=float, default=None, help="Run detector at lower FPS (e.g. 5) and interpolate intermediate frames")
+    parser.add_argument("--hwaccel", choices=("auto", "cpu", "d3d11va", "dxva2", "qsv"), default="cpu", help="Optional hardware-accelerated video decode")
+    parser.add_argument("--camera-mode", choices=("fixed", "broadcast"), default="fixed", help="Fixed camera or hybrid moving-camera broadcast tracker")
+    parser.add_argument("--reanchor-interval", type=int, default=30, help="Broadcast mode: re-anchor interval in frames")
+    parser.add_argument("--shot-classifier", action="store_true", default=True, help="Broadcast mode: classify wide/tight/replay/graphics and project only wide shots")
+    parser.add_argument("--ball-kalman", action="store_true", help="Enable 2D Kalman gap-filling for ball tracks")
+    parser.add_argument("--four-way-teams", action="store_true", help="Split detected players into team-a, team-b, goalkeeper, and referee")
+    parser.add_argument("--reid", action="store_true", help="Enable OSNet-style stripe appearance Re-ID to relink fragmented tracks")
+    parser.add_argument("--jersey-ocr", action="store_true", help="Enable optional jersey OCR if pytesseract is installed")
+    parser.add_argument("--lineup", help="Optional lineup JSON mapping track IDs or team:jersey to player names")
+    parser.add_argument("--overlay-style", choices=("boxes", "broadcast"), default="broadcast", help="Overlay renderer for annotated.mp4")
+    parser.add_argument("--no-annotated-video", action="store_true", help="Skip rendering annotated.mp4 (useful for speed benchmarks)")
     parser.add_argument("--format", choices=("auto", "ndjson"), default="auto", help="Use a JSON array for short outputs and indexed-friendly JSON Lines for long outputs; force ndjson for any length")
     parser.add_argument("--json-frame-limit", type=int, default=3000, help="Auto mode stores short JSON arrays only up to this many frames")
     args = parser.parse_args()
@@ -890,8 +1455,8 @@ def parse_args() -> argparse.Namespace:
         parser.error("--confidence must be between 0 and 1")
     if args.image_size < 320:
         parser.error("--image-size must be at least 320")
-    if args.max_frames < 0 or args.json_frame_limit < 1:
-        parser.error("--max-frames must be nonnegative and --json-frame-limit must be positive")
+    if args.max_frames < 0 or args.json_frame_limit < 1 or args.start_frame < 0 or args.chunk_frames < 0:
+        parser.error("--max-frames, --start-frame, --chunk-frames must be nonnegative and --json-frame-limit positive")
     if args.calibration and args.shot_calibrations:
         parser.error("Use either --calibration or --shot-calibrations, not both")
     return args

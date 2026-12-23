@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
-import { advanceReplayTime, appendProjectedTrailSample, assertMatchData, assignDetections, compareFrameLuma, computeVoronoiGrid, countPositionHeatmap, displayPitchY, fitPitchHomography, interpolateSamples, isPotentialCameraViewChange, normalizeDflPosition, projectPoint, projectSphericalPitchPoint, projectTouchlineObservation, projectTouchlineRecord, sampleObservationAt, summarizeMovement, summarizeTeamShape, validatePositionBenchmark } from '../tracking.js';
+import { advanceReplayTime, appendProjectedTrailSample, assertMatchData, assignDetections, compareFrameLuma, computeBroadcastFrameMetrics, computeVoronoiGrid, countPositionHeatmap, displayPitchY, fitPitchHomography, formatEtaSeconds, interpolateSamples, isPotentialCameraViewChange, mergeTrackIds, normalizeDflPosition, projectPoint, projectSphericalPitchPoint, projectTouchlineObservation, projectTouchlineRecord, sampleObservationAt, splitTrackAtFrame, summarizeMovement, summarizeTeamShape, validatePositionBenchmark } from '../tracking.js';
 
 function loadBundledData(file, variable) {
   const context = { window: {} };
@@ -338,3 +338,58 @@ test('the broadcast sample keeps observed and extrapolated positions separate', 
   assert.ok(data.tracks.every((track) => !track.name.startsWith('Player ')));
   assert.equal(data.tracks[0].data[0][3], null, 'speed before the first measurable interval stays unknown');
 });
+
+test('broadcast frame metrics compute line height, back-line width, connectors, speed, and confidence', () => {
+  const prev = {
+    frameIndex: 0, timeSeconds: 0.0,
+    observations: [
+      { id: 'P1', class: 'person', teamCluster: 'team-b', imageGroundPoint: [100, 200], projection: { status: 'projected', pitchPointMetres: { x: 80, y: 20 }, sensitivityMetresPerPixel: 0.25 } },
+      { id: 'P2', class: 'person', teamCluster: 'team-b', imageGroundPoint: [200, 200], projection: { status: 'projected', pitchPointMetres: { x: 80, y: 25 }, sensitivityMetresPerPixel: 0.25 } },
+      { id: 'P3', class: 'person', teamCluster: 'team-b', imageGroundPoint: [300, 200], projection: { status: 'projected', pitchPointMetres: { x: 80, y: 28 }, sensitivityMetresPerPixel: 0.25 } },
+      { id: 'P4', class: 'person', teamCluster: 'team-a', imageGroundPoint: [150, 260], projection: { status: 'projected', pitchPointMetres: { x: 40, y: 30 }, sensitivityMetresPerPixel: 0.25 } },
+      { id: 'B1', class: 'ball', projection: { status: 'projected', pitchPointMetres: { x: 42, y: 30 } } },
+    ],
+  };
+  const curr = {
+    frameIndex: 1, timeSeconds: 0.2,
+    observations: [
+      { id: 'P1', class: 'person', teamCluster: 'team-b', imageGroundPoint: [100, 200], projection: { status: 'projected', pitchPointMetres: { x: 80, y: 20 }, sensitivityMetresPerPixel: 0.25 } },
+      { id: 'P2', class: 'person', teamCluster: 'team-b', imageGroundPoint: [200, 200], projection: { status: 'projected', pitchPointMetres: { x: 80, y: 25 }, sensitivityMetresPerPixel: 0.25 } },
+      { id: 'P3', class: 'person', teamCluster: 'team-b', imageGroundPoint: [300, 200], projection: { status: 'projected', pitchPointMetres: { x: 80, y: 28 }, sensitivityMetresPerPixel: 0.25 } },
+      { id: 'P4', class: 'person', teamCluster: 'team-a', imageGroundPoint: [160, 260], projection: { status: 'projected', pitchPointMetres: { x: 41, y: 30 }, sensitivityMetresPerPixel: 0.25 } },
+      { id: 'B1', class: 'ball', projection: { status: 'projected', pitchPointMetres: { x: 44, y: 30 } } },
+    ],
+  };
+  const metrics = computeBroadcastFrameMetrics(curr, prev);
+  assert.equal(metrics.teamB.lineHeightMetres, 25);
+  assert.equal(metrics.teamB.backLineWidthMetres, 8);
+  assert.equal(metrics.teamB.backLineConnectors.length, 2);
+  assert.equal(metrics.teamB.backLineConnectors[0].distanceMetres, 5);
+  assert.equal(metrics.teamB.backLineConnectors[1].distanceMetres, 3);
+  assert.ok(Math.abs(metrics.playerKinematics.P4.speedKmh - 18) < 1e-6);
+  assert.ok(Math.abs(metrics.ballSpeedKmh - 36) < 1e-6);
+  assert.equal(metrics.confidence, 'medium');
+});
+
+test('track merge and split corrections update observations immutably and formatEtaSeconds formats cleanly', () => {
+  const frames = [
+    { frameIndex: 0, observations: [{ id: 'P1', class: 'person' }, { id: 'P2', class: 'person' }] },
+    { frameIndex: 1, observations: [{ id: 'P2', class: 'person' }] },
+    { frameIndex: 2, observations: [{ id: 'P1', class: 'person' }] },
+  ];
+  const merged = mergeTrackIds(frames, 'P2', 'P1');
+  assert.equal(merged.updatedObservations, 2);
+  assert.equal(frames[1].observations[0].id, 'P2', 'original frames must not mutate');
+  assert.equal(merged.frames[1].observations[0].id, 'P1');
+
+  const split = splitTrackAtFrame(merged.frames, 'P1', 2, 'P1_split');
+  assert.equal(split.splitObservations, 1);
+  assert.equal(split.frames[0].observations[0].id, 'P1');
+  assert.equal(split.frames[2].observations[0].id, 'P1_split');
+
+  assert.equal(formatEtaSeconds(45), '45s');
+  assert.equal(formatEtaSeconds(125), '2m 5s');
+  assert.equal(formatEtaSeconds(3720), '1h 2m');
+  assert.equal(formatEtaSeconds(-1), 'n/a');
+});
+

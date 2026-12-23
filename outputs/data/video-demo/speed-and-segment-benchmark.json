@@ -1,0 +1,269 @@
+{
+  "schema": "touchline-segment-and-speed-benchmark-1.0",
+  "generatedAtUtc": "2026-12-20T13:33:43Z",
+  "sourceVideo": "118575_panorama_1st_half.mp4",
+  "threeSegmentBaseline": [
+    {
+      "segment": "kickoff",
+      "startFrame": 0,
+      "framesProcessed": 50,
+      "deviceResolved": "GPU.0",
+      "decodeBackend": "ffmpeg-d3d11va",
+      "pitchRoi": [
+        88,
+        96,
+        3960,
+        760
+      ],
+      "secondsPerFrame": 0.30983764599979624,
+      "fps": 3.2274967645495787,
+      "projectedFullHalfHours": 6.18,
+      "chunksWritten": 2
+    },
+    {
+      "segment": "midplay_gsr_aligned",
+      "startFrame": 6000,
+      "framesProcessed": 50,
+      "deviceResolved": "GPU.0",
+      "decodeBackend": "ffmpeg-d3d11va",
+      "pitchRoi": [
+        88,
+        96,
+        3960,
+        760
+      ],
+      "secondsPerFrame": 0.2563223180000205,
+      "fps": 3.9013380021006214,
+      "projectedFullHalfHours": 5.12,
+      "chunksWritten": 2,
+      "gsrEvaluation20Frames": {
+        "schema": "touchline-tracking-metrics-1.0",
+        "evaluatedFrames": 20,
+        "primaryThresholdMetres": 5.0,
+        "HOTA": 0.47814538940881873,
+        "DetA": 0.40086447885370563,
+        "AssA": 0.5786392717752328,
+        "IDF1": 0.7294751009421265,
+        "MOTA": 0.5954545454545455,
+        "precision": 0.9504950495049505,
+        "recall": 0.6545454545454545,
+        "counts": {
+          "groundTruth": 440,
+          "predictions": 303,
+          "TP": 288,
+          "FP": 15,
+          "FN": 152,
+          "IDTP": 271,
+          "idSwitches": 11
+        },
+        "positionErrorMetres": {
+          "count": 288,
+          "mean": 2.1035272872666564,
+          "median": 1.963033130052184,
+          "p90": 3.2709114925624134,
+          "p95": 3.660144756187651
+        },
+        "hotaByThreshold": [
+          {
+            "thresholdMetres": 1.0,
+            "HOTA": 0.04005331294962354,
+            "DetA": 0.01780821917808219,
+            "AssA": 0.09008581162427316
+          },
+          {
+            "thresholdMetres": 2.0,
+            "HOTA": 0.37240162925716186,
+            "DetA": 0.2593220338983051,
+            "AssA": 0.5347905513026097
+          },
+          {
+            "thresholdMetres": 3.0,
+            "HOTA": 0.5858750575891305,
+            "DetA": 0.486,
+            "AssA": 0.706274862356105
+          },
+          {
+            "thresholdMetres": 4.0,
+            "HOTA": 0.6796337346914033,
+            "DetA": 0.6082251082251082,
+            "AssA": 0.7594260859741286
+          },
+          {
+            "thresholdMetres": 5.0,
+            "HOTA": 0.7127632125567749,
+            "DetA": 0.6329670329670329,
+            "AssA": 0.8026190476190476
+          }
+        ],
+        "note": "Point-based pitch-coordinate HOTA/IDF1/MOTA over Euclidean thresholds in metres; not 2D bounding-box TrackEval."
+      }
+    },
+    {
+      "segment": "high_action",
+      "startFrame": 35000,
+      "framesProcessed": 50,
+      "deviceResolved": "GPU.0",
+      "decodeBackend": "ffmpeg-d3d11va",
+      "pitchRoi": [
+        88,
+        96,
+        3960,
+        760
+      ],
+      "secondsPerFrame": 0.2833263579997583,
+      "fps": 3.5294986568134723,
+      "projectedFullHalfHours": 5.65,
+      "chunksWritten": 2
+    }
+  ],
+  "speedSweep": [
+    {
+      "label": "yolo11s-fp16-full",
+      "model": "yolo11s-fp16-ov",
+      "deviceResolved": "GPU.0",
+      "decodeBackend": "opencv-cpu",
+      "pitchRoi": [
+        0,
+        0,
+        4096,
+        1080
+      ],
+      "tileCols": 1,
+      "detectFps": 25.0,
+      "secondsPerFrame": 0.1263503700000001,
+      "effectiveFps": 7.9144999733677,
+      "projectedFullHalfHours": 2.52,
+      "HOTA": 0.2808,
+      "IDF1": 0.2643,
+      "MOTA": 0.1523,
+      "precision": 1.0,
+      "recall": 0.1523,
+      "medianErrorMetres": 1.592
+    },
+    {
+      "label": "yolo11s-int8-full",
+      "model": "yolo11s-int8-ov",
+      "deviceResolved": "GPU.0",
+      "decodeBackend": "opencv-cpu",
+      "pitchRoi": [
+        0,
+        0,
+        4096,
+        1080
+      ],
+      "tileCols": 1,
+      "detectFps": 25.0,
+      "secondsPerFrame": 0.11849630500000785,
+      "effectiveFps": 8.439081708074642,
+      "projectedFullHalfHours": 2.36,
+      "HOTA": 0.2777,
+      "IDF1": 0.2505,
+      "MOTA": 0.1432,
+      "precision": 1.0,
+      "recall": 0.1432,
+      "medianErrorMetres": 1.47
+    },
+    {
+      "label": "yolo11n-int8-full",
+      "model": "yolo11n-int8-ov",
+      "deviceResolved": "GPU.0",
+      "decodeBackend": "opencv-cpu",
+      "pitchRoi": [
+        0,
+        0,
+        4096,
+        1080
+      ],
+      "tileCols": 1,
+      "detectFps": 25.0,
+      "secondsPerFrame": 0.1564799949999724,
+      "effectiveFps": 6.390593251234296,
+      "projectedFullHalfHours": 3.12,
+      "HOTA": 0.0085,
+      "IDF1": 0.0045,
+      "MOTA": 0.0023,
+      "precision": 1.0,
+      "recall": 0.0023,
+      "medianErrorMetres": 1.817
+    },
+    {
+      "label": "yolo11s-int8-crop-tile3",
+      "model": "yolo11s-int8-ov",
+      "deviceResolved": "GPU.0",
+      "decodeBackend": "ffmpeg-d3d11va",
+      "pitchRoi": [
+        88,
+        96,
+        3960,
+        760
+      ],
+      "tileCols": 3,
+      "detectFps": 25.0,
+      "secondsPerFrame": 0.6619417950001661,
+      "effectiveFps": 1.5107068439450162,
+      "projectedFullHalfHours": 13.21,
+      "HOTA": 0.4781,
+      "IDF1": 0.7295,
+      "MOTA": 0.5955,
+      "precision": 0.9505,
+      "recall": 0.6545,
+      "medianErrorMetres": 1.963
+    },
+    {
+      "label": "yolo11s-int8-crop-tile3-5fps",
+      "model": "yolo11s-int8-ov",
+      "deviceResolved": "GPU.0",
+      "decodeBackend": "ffmpeg-d3d11va",
+      "pitchRoi": [
+        88,
+        96,
+        3960,
+        760
+      ],
+      "tileCols": 3,
+      "detectFps": 5.0,
+      "secondsPerFrame": 0.2481832374996884,
+      "effectiveFps": 4.02928098639722,
+      "projectedFullHalfHours": 4.95,
+      "HOTA": 0.4689,
+      "IDF1": 0.7084,
+      "MOTA": 0.5568,
+      "precision": 0.9855,
+      "recall": 0.5795,
+      "medianErrorMetres": 2.09
+    },
+    {
+      "label": "yolo11n-int8-crop-tile3-5fps",
+      "model": "yolo11n-int8-ov",
+      "deviceResolved": "GPU.0",
+      "decodeBackend": "ffmpeg-d3d11va",
+      "pitchRoi": [
+        88,
+        96,
+        3960,
+        760
+      ],
+      "tileCols": 3,
+      "detectFps": 5.0,
+      "secondsPerFrame": 0.20938515624948195,
+      "effectiveFps": 4.775887736800703,
+      "projectedFullHalfHours": 4.18,
+      "HOTA": 0.3983,
+      "IDF1": 0.515,
+      "MOTA": 0.3551,
+      "precision": 0.9329,
+      "recall": 0.3949,
+      "medianErrorMetres": 1.939
+    }
+  ],
+  "bundledYolo26sHotaReference": {
+    "model": "yolo26s.pt (imgsz=1600, CPU baseline)",
+    "HOTA": 0.4673,
+    "DetA": 0.3701,
+    "AssA": 0.6016,
+    "IDF1": 0.7323,
+    "MOTA": 0.5977,
+    "medianErrorMetres": 2.141
+  },
+  "alfheimNote": "Alfheim raw ZXY CSV validated separately in gitignored outputs/data/raw/alfheim-research-only/ (non-commercial research only; excluded from public outputs)."
+}
