@@ -1,0 +1,234 @@
+{
+  "schema": "touchline-yolo-position-benchmark-1.0",
+  "scope": "Ultralytics YOLO26n detections tracked with ByteTrack, projected by Touchline TCAP, and compared with GSR points on the 20-frame fixed-panorama sample. This is point projection evaluation, not box mAP or identity tracking.",
+  "source": {
+    "videoSha256": "4ff8b291041a23249270d54acab6d3f0a6f89500b95ceaf1656a5ccfa9fd9ce3",
+    "weightsSha256": "9b09cc8bf347f0fc8a5f7657480587f25db09b34bf33b0652110fb03a8ad4fef",
+    "model": "yolo26n.pt",
+    "ultralyticsVersion": "8.4.249",
+    "tracker": "bytetrack.yaml",
+    "cameraModel": "fixed-spherical-panorama"
+  },
+  "frameRateHz": 25,
+  "sampledFrames": 20,
+  "matching": {
+    "method": "Independent per-frame Hungarian assignment by Euclidean pitch distance; pairs beyond the threshold remain unmatched.",
+    "thresholdMetres": 5
+  },
+  "counts": {
+    "annotatedPlayerPositions": 440,
+    "personDetectionsSubmitted": 232,
+    "validInPitchProjections": 189,
+    "matchedWithinThreshold": 189,
+    "rejectedOutsidePitch": 43,
+    "rejectedOther": 0
+  },
+  "precision": 1,
+  "recall": 0.42954545454545456,
+  "rateDefinitions": {
+    "precision": "Unique projected detections matched within the distance threshold divided by all valid in-pitch projections.",
+    "recall": "Unique projected detections matched within the distance threshold divided by all GSR positions on the evaluated frames."
+  },
+  "matchedPositionErrorMetres": {
+    "count": 189,
+    "median": 1.870748051712837,
+    "mean": 1.8717454944118865,
+    "p90": 2.64431405698789
+  },
+  "localSensitivityMetresPerPixel": {
+    "count": 189,
+    "median": 0.23311270553475916,
+    "p90": 0.4473462592210695,
+    "interpretation": "Jacobian geometric sensitivity; not an error interval or confidence."
+  },
+  "identityTrackingMetrics": "Not evaluated: ByteTrack IDs do not map to GSR identities on this sample.",
+  "detectorBoxMetrics": "Not evaluated: the bundled labels are ground-position points, not box annotations.",
+  "teamClassificationMetrics": "Not evaluated: the sample is too short and the color-cluster output remains unknown where shirt-color separation is insufficient.",
+  "limitations": [
+    "20 frames (0.8 s), one fixed panoramic camera.",
+    "GSR labels provide player ground points but no detector boxes or persistent identity mapping.",
+    "No moving-camera, full-match, ball-ground-position, or broadcast-production performance is measured."
+  ],
+  "perFrame": [
+    {
+      "frameIndex": 0,
+      "timeSeconds": 0,
+      "personDetections": 14,
+      "projectedPersons": 11,
+      "referencePlayers": 22,
+      "matchesWithinThreshold": 11,
+      "medianErrorMetres": 1.6690210376297203
+    },
+    {
+      "frameIndex": 1,
+      "timeSeconds": 0.04,
+      "personDetections": 11,
+      "projectedPersons": 9,
+      "referencePlayers": 22,
+      "matchesWithinThreshold": 9,
+      "medianErrorMetres": 2.1603597481481325
+    },
+    {
+      "frameIndex": 2,
+      "timeSeconds": 0.08,
+      "personDetections": 12,
+      "projectedPersons": 9,
+      "referencePlayers": 22,
+      "matchesWithinThreshold": 9,
+      "medianErrorMetres": 1.785728330725644
+    },
+    {
+      "frameIndex": 3,
+      "timeSeconds": 0.12,
+      "personDetections": 11,
+      "projectedPersons": 9,
+      "referencePlayers": 22,
+      "matchesWithinThreshold": 9,
+      "medianErrorMetres": 1.84874011662912
+    },
+    {
+      "frameIndex": 4,
+      "timeSeconds": 0.16,
+      "personDetections": 11,
+      "projectedPersons": 9,
+      "referencePlayers": 22,
+      "matchesWithinThreshold": 9,
+      "medianErrorMetres": 1.8927259472002527
+    },
+    {
+      "frameIndex": 5,
+      "timeSeconds": 0.2,
+      "personDetections": 11,
+      "projectedPersons": 9,
+      "referencePlayers": 22,
+      "matchesWithinThreshold": 9,
+      "medianErrorMetres": 1.8927259472002527
+    },
+    {
+      "frameIndex": 6,
+      "timeSeconds": 0.24,
+      "personDetections": 12,
+      "projectedPersons": 9,
+      "referencePlayers": 22,
+      "matchesWithinThreshold": 9,
+      "medianErrorMetres": 1.9004455208091993
+    },
+    {
+      "frameIndex": 7,
+      "timeSeconds": 0.28,
+      "personDetections": 11,
+      "projectedPersons": 9,
+      "referencePlayers": 22,
+      "matchesWithinThreshold": 9,
+      "medianErrorMetres": 1.9031474328299158
+    },
+    {
+      "frameIndex": 8,
+      "timeSeconds": 0.32,
+      "personDetections": 11,
+      "projectedPersons": 9,
+      "referencePlayers": 22,
+      "matchesWithinThreshold": 9,
+      "medianErrorMetres": 1.7972938663736278
+    },
+    {
+      "frameIndex": 9,
+      "timeSeconds": 0.36,
+      "personDetections": 12,
+      "projectedPersons": 10,
+      "referencePlayers": 22,
+      "matchesWithinThreshold": 10,
+      "medianErrorMetres": 1.7118022919096663
+    },
+    {
+      "frameIndex": 10,
+      "timeSeconds": 0.4,
+      "personDetections": 12,
+      "projectedPersons": 10,
+      "referencePlayers": 22,
+      "matchesWithinThreshold": 10,
+      "medianErrorMetres": 1.8369637421848084
+    },
+    {
+      "frameIndex": 11,
+      "timeSeconds": 0.44,
+      "personDetections": 10,
+      "projectedPersons": 8,
+      "referencePlayers": 22,
+      "matchesWithinThreshold": 8,
+      "medianErrorMetres": 2.1309847224072445
+    },
+    {
+      "frameIndex": 12,
+      "timeSeconds": 0.48,
+      "personDetections": 12,
+      "projectedPersons": 10,
+      "referencePlayers": 22,
+      "matchesWithinThreshold": 10,
+      "medianErrorMetres": 1.9796946233917585
+    },
+    {
+      "frameIndex": 13,
+      "timeSeconds": 0.52,
+      "personDetections": 11,
+      "projectedPersons": 9,
+      "referencePlayers": 22,
+      "matchesWithinThreshold": 9,
+      "medianErrorMetres": 2.2854227948337353
+    },
+    {
+      "frameIndex": 14,
+      "timeSeconds": 0.56,
+      "personDetections": 12,
+      "projectedPersons": 10,
+      "referencePlayers": 22,
+      "matchesWithinThreshold": 10,
+      "medianErrorMetres": 1.7616209231496498
+    },
+    {
+      "frameIndex": 15,
+      "timeSeconds": 0.6,
+      "personDetections": 12,
+      "projectedPersons": 10,
+      "referencePlayers": 22,
+      "matchesWithinThreshold": 10,
+      "medianErrorMetres": 1.8813203371923317
+    },
+    {
+      "frameIndex": 16,
+      "timeSeconds": 0.64,
+      "personDetections": 12,
+      "projectedPersons": 10,
+      "referencePlayers": 22,
+      "matchesWithinThreshold": 10,
+      "medianErrorMetres": 1.8904993645305117
+    },
+    {
+      "frameIndex": 17,
+      "timeSeconds": 0.68,
+      "personDetections": 12,
+      "projectedPersons": 10,
+      "referencePlayers": 22,
+      "matchesWithinThreshold": 10,
+      "medianErrorMetres": 1.623983529262034
+    },
+    {
+      "frameIndex": 18,
+      "timeSeconds": 0.72,
+      "personDetections": 11,
+      "projectedPersons": 9,
+      "referencePlayers": 22,
+      "matchesWithinThreshold": 9,
+      "medianErrorMetres": 1.3317148286936342
+    },
+    {
+      "frameIndex": 19,
+      "timeSeconds": 0.76,
+      "personDetections": 12,
+      "projectedPersons": 10,
+      "referencePlayers": 22,
+      "matchesWithinThreshold": 10,
+      "medianErrorMetres": 1.7386977821812764
+    }
+  ]
+}

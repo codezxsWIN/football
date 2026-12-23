@@ -1,0 +1,219 @@
+{
+  "schema": "touchline-yolo-sweep-1.0",
+  "source": {
+    "video": "118575.f0-19.mp4",
+    "videoSha256": "4ff8b291041a23249270d54acab6d3f0a6f89500b95ceaf1656a5ccfa9fd9ce3",
+    "frameCount": 20,
+    "frameRateHz": 25,
+    "groundTruthPlayerPositions": 440,
+    "cameraModel": "fixed-spherical-panorama"
+  },
+  "evaluation": {
+    "matching": "Independent per-frame Hungarian assignment by Euclidean pitch distance; maximize pairs within 5 metres.",
+    "thresholdMetres": 5,
+    "precision": "Matched unique valid in-pitch projected points divided by all valid in-pitch projected points.",
+    "recall": "Matched unique valid in-pitch projected points divided by all GSR player positions.",
+    "notMeasured": [
+      "Detector box mAP",
+      "persistent player identity",
+      "team classification accuracy",
+      "full-match runtime or accuracy",
+      "moving-camera performance"
+    ]
+  },
+  "runs": [
+    {
+      "run": "yolo26n-analysis-960-check",
+      "model": "yolo26n.pt",
+      "weightsSha256": "9b09cc8bf347f0fc8a5f7657480587f25db09b34bf33b0652110fb03a8ad4fef",
+      "ultralyticsVersion": "8.4.249",
+      "tracker": "bytetrack.yaml",
+      "imageSize": 960,
+      "confidenceThreshold": 0.25,
+      "device": "auto",
+      "counts": {
+        "annotatedPlayerPositions": 440,
+        "personDetectionsSubmitted": 157,
+        "validInPitchProjections": 97,
+        "matchedWithinThreshold": 97,
+        "rejectedOutsidePitch": 60,
+        "rejectedOther": 0
+      },
+      "validPointPrecision": 1,
+      "positionRecall": 0.22045454545454546,
+      "matchedPositionErrorMetres": {
+        "count": 97,
+        "median": 1.392939342855165,
+        "mean": 1.6121275071858399,
+        "p90": 2.5651999720173944
+      }
+    },
+    {
+      "run": "yolo26n-analysis-1280",
+      "model": "yolo26n.pt",
+      "weightsSha256": "9b09cc8bf347f0fc8a5f7657480587f25db09b34bf33b0652110fb03a8ad4fef",
+      "ultralyticsVersion": "8.4.249",
+      "tracker": "bytetrack.yaml",
+      "imageSize": 1280,
+      "confidenceThreshold": 0.25,
+      "device": "auto",
+      "counts": {
+        "annotatedPlayerPositions": 440,
+        "personDetectionsSubmitted": 232,
+        "validInPitchProjections": 189,
+        "matchedWithinThreshold": 189,
+        "rejectedOutsidePitch": 43,
+        "rejectedOther": 0
+      },
+      "validPointPrecision": 1,
+      "positionRecall": 0.42954545454545456,
+      "matchedPositionErrorMetres": {
+        "count": 189,
+        "median": 1.870748051712837,
+        "mean": 1.8717454944118865,
+        "p90": 2.64431405698789
+      }
+    },
+    {
+      "run": "yolo26n-analysis-1600",
+      "model": "yolo26n.pt",
+      "weightsSha256": "9b09cc8bf347f0fc8a5f7657480587f25db09b34bf33b0652110fb03a8ad4fef",
+      "ultralyticsVersion": "8.4.249",
+      "tracker": "bytetrack.yaml",
+      "imageSize": 1600,
+      "confidenceThreshold": 0.25,
+      "device": "auto",
+      "counts": {
+        "annotatedPlayerPositions": 440,
+        "personDetectionsSubmitted": 280,
+        "validInPitchProjections": 220,
+        "matchedWithinThreshold": 218,
+        "rejectedOutsidePitch": 60,
+        "rejectedOther": 0
+      },
+      "validPointPrecision": 0.990909090909091,
+      "positionRecall": 0.4954545454545455,
+      "matchedPositionErrorMetres": {
+        "count": 218,
+        "median": 2.0026788433599965,
+        "mean": 2.1796415606117887,
+        "p90": 3.343623453402502
+      }
+    },
+    {
+      "run": "yolo26s-analysis-1280",
+      "model": "yolo26s.pt",
+      "weightsSha256": "646f8bc3fe0a656803d95c294f7852321748cb29d13466a1af8862e2db384a1b",
+      "ultralyticsVersion": "8.4.249",
+      "tracker": "bytetrack.yaml",
+      "imageSize": 1280,
+      "confidenceThreshold": 0.25,
+      "device": "auto",
+      "counts": {
+        "annotatedPlayerPositions": 440,
+        "personDetectionsSubmitted": 287,
+        "validInPitchProjections": 247,
+        "matchedWithinThreshold": 242,
+        "rejectedOutsidePitch": 40,
+        "rejectedOther": 0
+      },
+      "validPointPrecision": 0.979757085020243,
+      "positionRecall": 0.55,
+      "matchedPositionErrorMetres": {
+        "count": 242,
+        "median": 2.199849511888176,
+        "mean": 2.23513973790203,
+        "p90": 3.6071169016228595
+      }
+    },
+    {
+      "run": "yolo26s-analysis-1280-conf35",
+      "model": "yolo26s.pt",
+      "weightsSha256": "646f8bc3fe0a656803d95c294f7852321748cb29d13466a1af8862e2db384a1b",
+      "ultralyticsVersion": "8.4.249",
+      "tracker": "bytetrack.yaml",
+      "imageSize": 1280,
+      "confidenceThreshold": 0.35,
+      "device": "auto",
+      "counts": {
+        "annotatedPlayerPositions": 440,
+        "personDetectionsSubmitted": 248,
+        "validInPitchProjections": 223,
+        "matchedWithinThreshold": 222,
+        "rejectedOutsidePitch": 25,
+        "rejectedOther": 0
+      },
+      "validPointPrecision": 0.9955156950672646,
+      "positionRecall": 0.5045454545454545,
+      "matchedPositionErrorMetres": {
+        "count": 222,
+        "median": 2.2038621781859145,
+        "mean": 2.2323019255162397,
+        "p90": 3.5871918389605684
+      }
+    },
+    {
+      "run": "yolo26s-analysis-1600",
+      "model": "yolo26s.pt",
+      "weightsSha256": "646f8bc3fe0a656803d95c294f7852321748cb29d13466a1af8862e2db384a1b",
+      "ultralyticsVersion": "8.4.249",
+      "tracker": "bytetrack.yaml",
+      "imageSize": 1600,
+      "confidenceThreshold": 0.25,
+      "device": "auto",
+      "counts": {
+        "annotatedPlayerPositions": 440,
+        "personDetectionsSubmitted": 341,
+        "validInPitchProjections": 281,
+        "matchedWithinThreshold": 275,
+        "rejectedOutsidePitch": 60,
+        "rejectedOther": 0
+      },
+      "validPointPrecision": 0.9786476868327402,
+      "positionRecall": 0.625,
+      "matchedPositionErrorMetres": {
+        "count": 275,
+        "median": 2.140541441458549,
+        "mean": 2.27258304651278,
+        "p90": 3.8015050857801143
+      }
+    },
+    {
+      "run": "yolo26s-analysis-1600-conf30",
+      "model": "yolo26s.pt",
+      "weightsSha256": "646f8bc3fe0a656803d95c294f7852321748cb29d13466a1af8862e2db384a1b",
+      "ultralyticsVersion": "8.4.249",
+      "tracker": "bytetrack.yaml",
+      "imageSize": 1600,
+      "confidenceThreshold": 0.3,
+      "device": "auto",
+      "counts": {
+        "annotatedPlayerPositions": 440,
+        "personDetectionsSubmitted": 335,
+        "validInPitchProjections": 276,
+        "matchedWithinThreshold": 271,
+        "rejectedOutsidePitch": 59,
+        "rejectedOther": 0
+      },
+      "validPointPrecision": 0.9818840579710145,
+      "positionRecall": 0.615909090909091,
+      "matchedPositionErrorMetres": {
+        "count": 271,
+        "median": 2.1636823218394965,
+        "mean": 2.2851281147612013,
+        "p90": 3.813322209920116
+      }
+    }
+  ],
+  "selectedConfiguration": {
+    "model": "yolo26s.pt",
+    "imageSize": 1600,
+    "confidenceThreshold": 0.25,
+    "reason": "Highest position recall in this same-clip sweep; 62.5% recall and 97.9% valid-point precision. This is a prototype setting, not a generalization claim."
+  },
+  "limits": [
+    "All runs use the same 20 consecutive frames (0.8 s) and same fixed calibration.",
+    "The report compares projection points with GSR ground positions; it is not a box-level detector benchmark.",
+    "The larger model and image size may reduce throughput; full-match and real-time performance were not measured."
+  ]
+}

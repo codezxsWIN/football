@@ -203,6 +203,7 @@ def main():
             "method": "The upstream source records the MOT clip as half-video frames 6000–11999 and documents a pixel-identical frame-0 join. GSR image IDs use a 3000001 prefix; subtracting that base yields the 0-based half-video frame index.",
         },
         "pitch": [float(calibration["pitch"]["length"]), float(calibration["pitch"]["width"])],
+        "coordinateOrigin": "bottom-left",
         "projection": {
             "type": calibration["projection_type"],
             "camera": calibration["camera"],

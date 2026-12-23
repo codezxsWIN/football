@@ -1,0 +1,48 @@
+{
+  "schema": "touchline-video-run-manifest-1.0",
+  "sourceSha256": "4ff8b291041a23249270d54acab6d3f0a6f89500b95ceaf1656a5ccfa9fd9ce3",
+  "configuration": {
+    "model": "yolo26s.pt",
+    "weightsSha256": "646f8bc3fe0a656803d95c294f7852321748cb29d13466a1af8862e2db384a1b",
+    "tracker": "botsort.yaml",
+    "device": "auto",
+    "deviceResolved": "cpu",
+    "imageSize": 1600,
+    "confidence": 0.25,
+    "sourceFrameCount": 20,
+    "framesProcessed": 20,
+    "sourceFps": 25.0
+  },
+  "environment": {
+    "python": "3.12.10",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "cpuModel": "Intel64 Family 6 Model 154 Stepping 4, GenuineIntel",
+    "torch": "2.16.0+cpu",
+    "cudaAvailable": false,
+    "acceleratorModel": null,
+    "opencv": "4.12.0",
+    "ultralytics": "8.4.249",
+    "numpy": "2.2.6"
+  },
+  "timing": {
+    "modelLoadWallSeconds": 0.4657904000050621,
+    "decodeAndInferenceWallSeconds": 17.87186120000115,
+    "decodeAndInferenceFramesPerSecond": 1.119077625781847,
+    "artifactExportWallSeconds": 5.918415700005426,
+    "totalWallSeconds": 24.90029439999489
+  },
+  "memory": {
+    "peakProcessRssBytes": 685817856,
+    "scope": "Peak host-process resident memory; CUDA/other accelerator memory is not included."
+  },
+  "artifacts": [
+    {
+      "path": "analysis.json",
+      "sizeBytes": 274012
+    },
+    {
+      "path": "annotated.mp4",
+      "sizeBytes": 2107804
+    }
+  ]
+}

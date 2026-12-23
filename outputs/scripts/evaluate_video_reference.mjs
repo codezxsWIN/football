@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from 'node:fs';
-import { projectSphericalPitchPoint, projectTouchlineObservation } from '../tracking.js';
+import { projectSphericalPitchPoint, projectTouchlineRecord } from '../tracking.js';
 
 const samplePath = new URL('../data/video-demo/reference-sample.json', import.meta.url);
 const reportPath = new URL('../data/video-demo/position-benchmark.json', import.meta.url);
@@ -61,7 +61,7 @@ function percentile(sorted, p) {
 const outputFrames = Object.keys(sample.tracks).map(Number).sort((a, b) => a - b);
 const frameReports = [];
 const errors = [];
-let submittedTrackCount = 0, predictionCount = 0, referenceCount = 0, matchedCount = 0, rejectedOutOfPitch = 0;
+let submittedTrackCount = 0, predictionCount = 0, referenceCount = 0, matchedCount = 0, rejectedOutOfPitch = 0, rejectedUnprojectable = 0;
 const sensitivityValues = [];
 
 for (const frame of outputFrames) {
@@ -70,17 +70,29 @@ for (const frame of outputFrames) {
   submittedTrackCount += tracks.length;
   const projections = [];
   for (const track of tracks) {
-    const observation = projectTouchlineObservation(
-      (u, v) => projectSphericalPitchPoint(sample.projection.camera, u, v),
-      track.foot[0], track.foot[1], pitch,
-    );
+    const halfFrame = sample.frameAlignment.clipFrameZero + frame;
+    const observation = projectTouchlineRecord({
+      projector: (u, v) => projectSphericalPitchPoint(sample.projection.camera, u, v),
+      imagePoint: track.foot,
+      pitch,
+      imageBounds: { minU: 0, maxU: sample.projection.imageWh[0] - 1, minV: 0, maxV: sample.projection.imageWh[1] - 1 },
+      sourceTimeSeconds: frame / sample.frameRate,
+      frameIndex: halfFrame,
+      cameraModel: 'fixed-spherical-panorama',
+      calibrationVersion: 'FutTraffic-729c384-118575-frame6000',
+      entityId: `T${track.id}`,
+      source: sample.trackingSourceUrl,
+    });
     if (observation.status === 'outside-pitch') {
       rejectedOutOfPitch += 1;
       continue;
     }
-    if (observation.status !== 'projected') continue;
-    if (Number.isFinite(observation.sensitivityMPerPixel)) sensitivityValues.push(observation.sensitivityMPerPixel);
-    projections.push({ id: track.id, team: track.team, point: observation.position });
+    if (observation.status !== 'projected') {
+      rejectedUnprojectable += 1;
+      continue;
+    }
+    if (Number.isFinite(observation.quality.localSensitivityMetresPerPixel)) sensitivityValues.push(observation.quality.localSensitivityMetresPerPixel);
+    projections.push({ id: track.id, team: track.team, point: [observation.pitchPointMetres.x, observation.pitchPointMetres.y] });
   }
   const reference = gt.map((entity) => entity.position);
   const distances = projections.map((prediction) => reference.map((point) => Math.hypot(prediction.point[0] - point[0], prediction.point[1] - point[1])));
@@ -111,7 +123,7 @@ const report = {
   sampleRateHz: sample.frameRate / sample.detectionStride,
   sampledFrames: outputFrames,
   frameAlignment: sample.frameAlignment,
-  projection: 'Touchline Camera-Aware Projection (TCAP): projectTouchlineObservation in tracking.js wraps projectSphericalPitchPoint with a no-clamp pitch gate and a central-difference local image-to-pitch sensitivity diagnostic.',
+  projection: 'Touchline Camera-Aware Projection (TCAP): projectTouchlineRecord binds each bounded image-to-pitch result to its time, source frame, input pixel, fixed spherical camera version, anonymous track, source URL, Jacobian, sensitivity, and explicit status.',
   matching: {
     method: 'Independent per-frame Hungarian assignment by Euclidean pitch distance; pairs beyond the threshold remain unmatched.',
     thresholdM,
@@ -124,6 +136,7 @@ const report = {
     inPitchProjectedTrackPositions: predictionCount,
     matchedWithinThreshold: matchedCount,
     projectionRejectedOutsidePitch: rejectedOutOfPitch,
+    projectionRejectedUnprojectable: rejectedUnprojectable,
   },
   precision: predictionCount ? matchedCount / predictionCount : null,
   recall: referenceCount ? matchedCount / referenceCount : null,

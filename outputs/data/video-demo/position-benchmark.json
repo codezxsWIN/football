@@ -23,7 +23,7 @@
     "annotationFrameEvidenceUrl": "https://github.com/AtomScott/SoccerTrack-v2/blob/main/docs/format-gsr.md",
     "method": "The upstream source records the MOT clip as half-video frames 6000–11999 and documents a pixel-identical frame-0 join. GSR image IDs use a 3000001 prefix; subtracting that base yields the 0-based half-video frame index."
   },
-  "projection": "Touchline Camera-Aware Projection (TCAP): projectTouchlineObservation in tracking.js wraps projectSphericalPitchPoint with a no-clamp pitch gate and a central-difference local image-to-pitch sensitivity diagnostic.",
+  "projection": "Touchline Camera-Aware Projection (TCAP): projectTouchlineRecord binds each bounded image-to-pitch result to its time, source frame, input pixel, fixed spherical camera version, anonymous track, source URL, Jacobian, sensitivity, and explicit status.",
   "matching": {
     "method": "Independent per-frame Hungarian assignment by Euclidean pitch distance; pairs beyond the threshold remain unmatched.",
     "thresholdM": 5,
@@ -35,7 +35,8 @@
     "upstreamTrackPositionsSubmitted": 156,
     "inPitchProjectedTrackPositions": 146,
     "matchedWithinThreshold": 139,
-    "projectionRejectedOutsidePitch": 10
+    "projectionRejectedOutsidePitch": 10,
+    "projectionRejectedUnprojectable": 0
   },
   "precision": 0.952054794520548,
   "recall": 0.6318181818181818,

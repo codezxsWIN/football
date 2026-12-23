@@ -1,0 +1,97 @@
+{
+  "schema": "touchline-tracker-comparison-1.0",
+  "source": {
+    "video": "118575.f0-19.mp4",
+    "videoSha256": "4ff8b291041a23249270d54acab6d3f0a6f89500b95ceaf1656a5ccfa9fd9ce3",
+    "evaluatedFrames": 20,
+    "durationSeconds": 0.8,
+    "frameRateHz": 25,
+    "cameraModel": "fixed-spherical-panorama"
+  },
+  "sharedConfiguration": {
+    "model": "yolo26s.pt",
+    "weightsSha256": "646f8bc3fe0a656803d95c294f7852321748cb29d13466a1af8862e2db384a1b",
+    "ultralyticsVersion": "8.4.249",
+    "inferenceImageSize": 1600,
+    "confidenceThreshold": 0.25,
+    "matchingThresholdMetres": 5
+  },
+  "runs": [
+    {
+      "label": "ByteTrack",
+      "tracker": "bytetrack.yaml",
+      "frames": 20,
+      "counts": {
+        "annotatedPlayerPositions": 440,
+        "personDetectionsSubmitted": 341,
+        "validInPitchProjections": 281,
+        "matchedWithinThreshold": 275,
+        "rejectedOutsidePitch": 60,
+        "rejectedOther": 0
+      },
+      "positionPrecision": 0.9786476868327402,
+      "positionRecall": 0.625,
+      "matchedPositionErrorMetres": {
+        "count": 275,
+        "median": 2.140541441458549,
+        "mean": 2.27258304651278,
+        "p90": 3.8015050857801143
+      },
+      "pointIdentityMetrics": {
+        "idf1": 0.7323162274618585,
+        "idTruePositives": 264,
+        "idFalsePositives": 17,
+        "idFalseNegatives": 176,
+        "mota": 0.6045454545454545,
+        "falsePositives": 6,
+        "falseNegatives": 165,
+        "consecutiveFrameIdSwitches": 3,
+        "definitions": {
+          "idf1": "2 × IDTP / (2 × IDTP + IDFP + IDFN), with identity matches maximized globally from the 5 m framewise point matches.",
+          "mota": "1 − (point false positives + point false negatives + consecutive-frame identity switches) / annotated player observations.",
+          "idSwitches": "A ground-truth player matched in adjacent evaluated frames to different predicted track IDs. A missed frame breaks continuity."
+        },
+        "limitation": "These are point-based estimates for this 20-frame excerpt and 5 m threshold. They are not official TrackEval, HOTA, or SoccerTrack GS-HOTA metrics."
+      }
+    },
+    {
+      "label": "BoT-SORT",
+      "tracker": "botsort.yaml",
+      "frames": 20,
+      "counts": {
+        "annotatedPlayerPositions": 440,
+        "personDetectionsSubmitted": 347,
+        "validInPitchProjections": 287,
+        "matchedWithinThreshold": 279,
+        "rejectedOutsidePitch": 60,
+        "rejectedOther": 0
+      },
+      "positionPrecision": 0.9721254355400697,
+      "positionRecall": 0.634090909090909,
+      "matchedPositionErrorMetres": {
+        "count": 279,
+        "median": 2.170507442190495,
+        "mean": 2.2801646089343195,
+        "p90": 3.7651731641845525
+      },
+      "pointIdentityMetrics": {
+        "idf1": 0.7400275103163686,
+        "idTruePositives": 269,
+        "idFalsePositives": 18,
+        "idFalseNegatives": 171,
+        "mota": 0.6113636363636363,
+        "falsePositives": 8,
+        "falseNegatives": 161,
+        "consecutiveFrameIdSwitches": 2,
+        "definitions": {
+          "idf1": "2 × IDTP / (2 × IDTP + IDFP + IDFN), with identity matches maximized globally from the 5 m framewise point matches.",
+          "mota": "1 − (point false positives + point false negatives + consecutive-frame identity switches) / annotated player observations.",
+          "idSwitches": "A ground-truth player matched in adjacent evaluated frames to different predicted track IDs. A missed frame breaks continuity."
+        },
+        "limitation": "These are point-based estimates for this 20-frame excerpt and 5 m threshold. They are not official TrackEval, HOTA, or SoccerTrack GS-HOTA metrics."
+      }
+    }
+  ],
+  "interpretation": "This 20-frame, fixed-camera excerpt shows a small short-sample difference only. It cannot select a tracker for full-match or moving-camera use. The identity scores are custom point-matched estimates, not official TrackEval HOTA/IDF1/MOTA or SoccerTrack GS-HOTA.",
+  "status": "No tracker alternative selected; full-match evaluation remains required."
+}

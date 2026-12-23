@@ -1,0 +1,2 @@
+# Optional Intel acceleration for the Ultralytics video environment.
+openvino==2026.5.1

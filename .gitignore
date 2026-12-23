@@ -1,2 +1,7 @@
 ﻿work/
 **/__pycache__/
+outputs/data/raw/soccertrack-v2/
+outputs/data/raw/manifest-smoke/
+outputs/.venv-vision/
+outputs/.cache-models/
+outputs/data/raw/alfheim-research-only/

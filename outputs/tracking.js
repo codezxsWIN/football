@@ -1,6 +1,256 @@
 export const FIELD_LENGTH = 105;
 export const FIELD_WIDTH = 68;
 
+/** Convert pitch y metres to SVG row metres for the declared coordinate origin. */
+export function displayPitchY(y, pitchWidth = FIELD_WIDTH, origin = 'top-left') {
+  if (!Number.isFinite(y) || !Number.isFinite(pitchWidth) || pitchWidth <= 0
+      || !['top-left', 'bottom-left'].includes(origin)) {
+    throw new TypeError('A finite pitch y, positive width, and supported coordinate origin are required.');
+  }
+  return origin === 'bottom-left' ? pitchWidth - y : y;
+}
+
+/** Validate a full-sequence position report against the loaded video analysis. */
+export function validatePositionBenchmark(report, analysis) {
+  if (!report || !analysis || report.schema !== 'touchline-fullmatch-position-benchmark-1.0'
+      || !report.source || !report.evaluation || !report.counts) {
+    throw new TypeError('A Touchline full-sequence position benchmark and loaded analysis are required.');
+  }
+  if (report.source.videoSha256 !== analysis.source?.sha256) {
+    throw new Error('Position benchmark video SHA-256 does not match the loaded analysis.');
+  }
+  if (report.source.model !== analysis.processing?.model
+      || report.source.weightsSha256 !== analysis.processing?.weightsSha256
+      || report.source.tracker !== analysis.processing?.tracker
+      || report.source.pitchOrigin !== analysis.pitch?.origin
+      || (report.source.calibrationVersion && report.source.calibrationVersion !== analysis.calibration?.version)
+      || (report.source.shotCalibrationSha256 && report.source.shotCalibrationSha256 !== analysis.processing?.shotCalibrationSha256)) {
+    throw new Error('Position benchmark model, tracker, pitch origin, or calibration does not match the loaded analysis.');
+  }
+  const { frames, sourceFrames, thresholdMetres } = report.evaluation;
+  if (!Number.isInteger(frames) || frames < 1 || !Number.isInteger(sourceFrames)
+      || sourceFrames !== analysis.source.sourceFrameCount || frames > sourceFrames
+      || !Number.isFinite(thresholdMetres) || thresholdMetres <= 0) {
+    throw new Error('Position benchmark frame coverage or distance threshold is invalid.');
+  }
+  const { groundTruthPlayerAndGoalkeeperPositions, validProjectedPersonPositions, matchedPositionsWithinThreshold } = report.counts;
+  if (![groundTruthPlayerAndGoalkeeperPositions, validProjectedPersonPositions, matchedPositionsWithinThreshold].every((value) => Number.isInteger(value) && value >= 0)
+      || matchedPositionsWithinThreshold > groundTruthPlayerAndGoalkeeperPositions
+      || matchedPositionsWithinThreshold > validProjectedPersonPositions) {
+    throw new Error('Position benchmark counts or denominators are invalid.');
+  }
+  const expectedPrecision = validProjectedPersonPositions ? matchedPositionsWithinThreshold / validProjectedPersonPositions : null;
+  const expectedRecall = groundTruthPlayerAndGoalkeeperPositions ? matchedPositionsWithinThreshold / groundTruthPlayerAndGoalkeeperPositions : null;
+  for (const [label, reported, expected] of [['precision', report.precision, expectedPrecision], ['recall', report.recall, expectedRecall]]) {
+    if (expected === null ? reported !== null : !Number.isFinite(reported) || Math.abs(reported - expected) > 1e-9) {
+      throw new Error(`Position benchmark ${label} does not match its saved numerator and denominator.`);
+    }
+  }
+  const sourceHash = report.source.gsrSha256;
+  if (typeof sourceHash !== 'string' || !/^[a-f0-9]{64}$/i.test(sourceHash)) {
+    throw new Error('Position benchmark is missing the GSR source SHA-256.');
+  }
+  const errors = report.matchedPositionErrorMetres;
+  if (!errors || errors.count !== matchedPositionsWithinThreshold
+      || (errors.count > 0 && ![errors.mean, errors.median, errors.p90].every(Number.isFinite))) {
+    throw new Error('Position benchmark matched error statistics are incomplete.');
+  }
+  return {
+    frames,
+    sourceFrames,
+    fullCoverage: frames === sourceFrames,
+    thresholdMetres,
+    groundTruthPositions: groundTruthPlayerAndGoalkeeperPositions,
+    projectedPositions: validProjectedPersonPositions,
+    matchedPositions: matchedPositionsWithinThreshold,
+    precision: expectedPrecision,
+    recall: expectedRecall,
+    medianErrorMetres: errors.median,
+    p90ErrorMetres: errors.p90,
+    gsrSha256: sourceHash,
+    model: report.source.model,
+    tracker: report.source.tracker,
+  };
+}
+
+/** Add only valid projected person samples, splitting trails at camera changes and long gaps. */
+export function appendProjectedTrailSample(index, frame, maximumGapSeconds = 1.25) {
+  if (!(index instanceof Map) || !frame || !Array.isArray(frame.observations)
+      || !Number.isFinite(maximumGapSeconds) || maximumGapSeconds <= 0) {
+    throw new TypeError('A trail map, frame observations, and positive gap limit are required.');
+  }
+  for (const item of frame.observations) {
+    const position = item.projection?.pitchPointMetres;
+    if (!item.id || item.class === 'ball' || item.className === 'sports ball'
+        || item.projection?.status !== 'projected' || !position
+        || !Number.isFinite(position.x) || !Number.isFinite(position.y)
+        || !Number.isFinite(frame.timeSeconds)) continue;
+    let track = index.get(item.id);
+    if (!track) {
+      track = { team: item.teamCluster || 'unknown', segments: [] };
+      index.set(item.id, track);
+    }
+    const cameraShot = frame.cameraShotId ?? 'single-camera';
+    const calibrationVersion = item.projection.calibrationVersion ?? 'unknown-calibration';
+    let segment = track.segments[track.segments.length - 1];
+    const previousTime = segment?.points[segment.points.length - 1]?.[0];
+    if (!segment || segment.cameraShot !== cameraShot || segment.calibrationVersion !== calibrationVersion
+        || frame.timeSeconds - previousTime > maximumGapSeconds || frame.timeSeconds <= previousTime) {
+      segment = { cameraShot, calibrationVersion, points: [] };
+      track.segments.push(segment);
+    }
+    segment.points.push([frame.timeSeconds, position.x, position.y]);
+  }
+}
+
+/**
+ * Summarize sampled path length and peak finite source speed for one track.
+ * Missing positions and intervals longer than maximumGap are never bridged.
+ * Distance is a straight-line sample sum, not an official workload measure.
+ */
+export function summarizeMovement(samples, maximumGap = 0.25, maximumStepSpeed = 12) {
+  if (!Array.isArray(samples) || !Number.isFinite(maximumGap) || maximumGap <= 0
+      || !Number.isFinite(maximumStepSpeed) || maximumStepSpeed <= 0) {
+    throw new TypeError('Movement samples, a positive maximum gap, and a positive speed gate are required.');
+  }
+  let distanceMetres = 0, peakSampleSpeedMetresPerSecond = null;
+  let validPositions = 0, measuredSteps = 0, skippedIntervals = 0, excludedHighSpeedSteps = 0, previous = null;
+  for (const sample of samples) {
+    const [time, x, y, speed] = sample || [];
+    if (Number.isFinite(speed) && speed >= 0 && speed <= maximumStepSpeed) {
+      peakSampleSpeedMetresPerSecond = peakSampleSpeedMetresPerSecond == null
+        ? speed : Math.max(peakSampleSpeedMetresPerSecond, speed);
+    }
+    if (!Number.isFinite(time) || !Number.isFinite(x) || !Number.isFinite(y)) {
+      if (previous) skippedIntervals += 1;
+      previous = null;
+      continue;
+    }
+    validPositions += 1;
+    if (previous) {
+      const interval = time - previous[0];
+      if (interval > 0 && interval <= maximumGap) {
+        const stepDistance = Math.hypot(x - previous[1], y - previous[2]);
+        if (stepDistance / interval > maximumStepSpeed) {
+          excludedHighSpeedSteps += 1;
+        } else {
+          distanceMetres += stepDistance;
+          measuredSteps += 1;
+        }
+      } else {
+        skippedIntervals += 1;
+      }
+    }
+    previous = [time, x, y];
+  }
+  return { distanceMetres, peakSampleSpeedMetresPerSecond, validPositions, measuredSteps, skippedIntervals, excludedHighSpeedSteps };
+}
+
+/** Compute a convex hull and metric extents from real pitch-space positions. */
+export function summarizeTeamShape(points) {
+  if (!Array.isArray(points)) throw new TypeError('Team positions must be an array.');
+  const unique = new Map();
+  for (const point of points) {
+    const x = Array.isArray(point) ? point[0] : point?.x;
+    const y = Array.isArray(point) ? point[1] : point?.y;
+    if (Number.isFinite(x) && Number.isFinite(y)) unique.set(`${x},${y}`, [x, y]);
+  }
+  const positions = [...unique.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (!positions.length) return null;
+  const cross = (origin, left, right) => (left[0] - origin[0]) * (right[1] - origin[1]) - (left[1] - origin[1]) * (right[0] - origin[0]);
+  const lower = [], upper = [];
+  for (const point of positions) {
+    while (lower.length >= 2 && cross(lower.at(-2), lower.at(-1), point) <= 0) lower.pop();
+    lower.push(point);
+  }
+  for (const point of [...positions].reverse()) {
+    while (upper.length >= 2 && cross(upper.at(-2), upper.at(-1), point) <= 0) upper.pop();
+    upper.push(point);
+  }
+  const hull = positions.length <= 2 ? positions : [...lower.slice(0, -1), ...upper.slice(0, -1)];
+  const xs = positions.map(([x]) => x), ys = positions.map(([, y]) => y);
+  return {
+    visibleTracks: points.filter((point) => {
+      const x = Array.isArray(point) ? point[0] : point?.x;
+      const y = Array.isArray(point) ? point[1] : point?.y;
+      return Number.isFinite(x) && Number.isFinite(y);
+    }).length,
+    uniquePositions: positions.length,
+    lengthMetres: Math.max(...xs) - Math.min(...xs),
+    widthMetres: Math.max(...ys) - Math.min(...ys),
+    hull,
+  };
+}
+
+/** Count source positions in exact pitch-grid cells; out-of-pitch samples are excluded, never clamped. */
+export function countPositionHeatmap(samples, pitch = [FIELD_LENGTH, FIELD_WIDTH], cellSize = 5) {
+  if (!Array.isArray(samples) || !Array.isArray(pitch) || pitch.length !== 2
+      || !pitch.every((value) => Number.isFinite(value) && value > 0)
+      || !Number.isFinite(cellSize) || cellSize <= 0) {
+    throw new TypeError('Heatmap samples, pitch dimensions, and positive cell size are required.');
+  }
+  const [length, width] = pitch;
+  const columns = Math.ceil(length / cellSize), rows = Math.ceil(width / cellSize);
+  const cells = new Map();
+  let validSamples = 0, outOfPitchSamples = 0;
+  for (const sample of samples) {
+    const x = sample?.[1], y = sample?.[2];
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    validSamples += 1;
+    if (x < 0 || x > length || y < 0 || y > width) { outOfPitchSamples += 1; continue; }
+    const column = Math.min(columns - 1, Math.floor(x / cellSize));
+    const row = Math.min(rows - 1, Math.floor(y / cellSize));
+    const key = `${column}:${row}`;
+    cells.set(key, (cells.get(key) || 0) + 1);
+  }
+  return {
+    cellSizeMetres: cellSize, columns, rows, validSamples, outOfPitchSamples,
+    binnedSamples: [...cells.values()].reduce((sum, count) => sum + count, 0),
+    cells: [...cells].map(([key, count]) => {
+      const [column, row] = key.split(':').map(Number);
+      return { column, row, x: column * cellSize, y: row * cellSize,
+        length: Math.min(cellSize, length - column * cellSize),
+        width: Math.min(cellSize, width - row * cellSize), count };
+    }),
+  };
+}
+
+/** Approximate a team space partition by assigning each pitch-grid cell centre to its nearest available player. */
+export function computeVoronoiGrid(positions, pitch = [FIELD_LENGTH, FIELD_WIDTH], cellSize = 5) {
+  if (!Array.isArray(positions) || !Array.isArray(pitch) || pitch.length !== 2
+      || !pitch.every((value) => Number.isFinite(value) && value > 0)
+      || !Number.isFinite(cellSize) || cellSize <= 0) {
+    throw new TypeError('Space-control positions, pitch dimensions, and positive cell size are required.');
+  }
+  const [length, width] = pitch;
+  const available = positions.filter((position) => position
+    && (position.team === 'home' || position.team === 'away')
+    && Number.isFinite(position.x) && Number.isFinite(position.y)
+    && position.x >= 0 && position.x <= length && position.y >= 0 && position.y <= width);
+  const excludedPositions = positions.length - available.length;
+  const columns = Math.ceil(length / cellSize), rows = Math.ceil(width / cellSize);
+  const controlAreaSquareMetres = { home: 0, away: 0 };
+  const cells = [];
+  if (!available.length) return { columns, rows, cellSizeMetres: cellSize, availablePlayers: 0, excludedPositions, controlAreaSquareMetres, cells };
+  for (let row = 0; row < rows; row += 1) {
+    for (let column = 0; column < columns; column += 1) {
+      const x = column * cellSize, y = row * cellSize;
+      const cellLength = Math.min(cellSize, length - x), cellWidth = Math.min(cellSize, width - y);
+      const centreX = x + cellLength / 2, centreY = y + cellWidth / 2;
+      let nearest = null;
+      for (const position of available) {
+        const distanceSquared = (centreX - position.x) ** 2 + (centreY - position.y) ** 2;
+        if (!nearest || distanceSquared < nearest.distanceSquared) nearest = { ...position, distanceSquared };
+      }
+      controlAreaSquareMetres[nearest.team] += cellLength * cellWidth;
+      cells.push({ column, row, x, y, length: cellLength, width: cellWidth,
+        team: nearest.team, playerId: nearest.trackId ?? null, distanceMetres: Math.sqrt(nearest.distanceSquared) });
+    }
+  }
+  return { columns, rows, cellSizeMetres: cellSize, availablePlayers: available.length,
+    excludedPositions, controlAreaSquareMetres, cells };
+}
+
 export function solveLinearSystem(matrix, values) {
   const size = values.length;
   const augmented = matrix.map((row, index) => [...row, values[index]]);
@@ -96,42 +346,174 @@ export function projectSphericalPitchPoint(camera, u, v) {
  *
  * Given any documented image-to-pitch projector, project a ground-contact
  * pixel, reject unsupported/out-of-field results without clamping, and report
- * the local metres-per-pixel sensitivity from a central-difference Jacobian.
+ * the local metres-per-pixel sensitivity from a bounded numerical Jacobian.
  * The sensitivity is a geometry diagnostic, not a probability or calibrated
  * position-error interval. The image-space point should be the bottom-centre
  * of a player detection, not the box centre.
  */
-export function projectTouchlineObservation(projector, u, v, pitch = [FIELD_LENGTH, FIELD_WIDTH], stepPx = 1) {
+export function projectTouchlineObservation(projector, u, v, pitch = [FIELD_LENGTH, FIELD_WIDTH], stepPx = 1, imageBounds = null) {
+  const invalid = (reason) => ({ status: 'invalid-input', position: null, sensitivityMPerPixel: null, jacobian: null, rejectionReason: reason });
+  const unprojectable = (reason) => ({ status: 'unprojectable', position: null, sensitivityMPerPixel: null, jacobian: null, rejectionReason: reason });
   if (typeof projector !== 'function' || !Number.isFinite(u) || !Number.isFinite(v)
       || !Array.isArray(pitch) || pitch.length !== 2 || !pitch.every(Number.isFinite)
       || !Number.isFinite(stepPx) || stepPx <= 0) {
-    return { status: 'invalid-input', position: null, sensitivityMPerPixel: null };
+    return invalid('Projector, image point, pitch bounds, or finite-difference step is invalid.');
   }
-  const position = projector(u, v);
-  if (!position || position.length !== 2 || !position.every(Number.isFinite)) {
-    return { status: 'unprojectable', position: null, sensitivityMPerPixel: null };
+  if (imageBounds !== null && (!imageBounds || !['minU', 'maxU', 'minV', 'maxV'].every((key) => Number.isFinite(imageBounds[key]))
+      || imageBounds.maxU <= imageBounds.minU || imageBounds.maxV <= imageBounds.minV)) {
+    return invalid('Image bounds must contain finite, increasing minU, maxU, minV, and maxV values.');
+  }
+  if (imageBounds && (u < imageBounds.minU || u > imageBounds.maxU || v < imageBounds.minV || v > imageBounds.maxV)) {
+    return invalid('Image point falls outside the source frame bounds.');
   }
 
-  const left = projector(u - stepPx, v), right = projector(u + stepPx, v);
-  const up = projector(u, v - stepPx), down = projector(u, v + stepPx);
-  let sensitivityMPerPixel = null;
-  if ([left, right, up, down].every((point) => point && point.length === 2 && point.every(Number.isFinite))) {
-    const j00 = (right[0] - left[0]) / (2 * stepPx);
-    const j10 = (right[1] - left[1]) / (2 * stepPx);
-    const j01 = (down[0] - up[0]) / (2 * stepPx);
-    const j11 = (down[1] - up[1]) / (2 * stepPx);
-    const a = j00 * j00 + j10 * j10;
-    const b = j00 * j01 + j10 * j11;
-    const d = j01 * j01 + j11 * j11;
-    const largestEigenvalue = (a + d + Math.sqrt((a - d) ** 2 + 4 * b * b)) / 2;
-    if (Number.isFinite(largestEigenvalue) && largestEigenvalue >= 0) sensitivityMPerPixel = Math.sqrt(largestEigenvalue);
-  }
+  const safeProject = (x, y) => {
+    try {
+      const point = projector(x, y);
+      return point && point.length === 2 && point.every(Number.isFinite) ? point : null;
+    } catch { return null; }
+  };
+  const position = safeProject(u, v);
+  if (!position) return unprojectable('Camera model did not produce a finite ground-plane point.');
 
   const insidePitch = position[0] >= 0 && position[0] <= pitch[0] && position[1] >= 0 && position[1] <= pitch[1];
+  if (!insidePitch) {
+    return { status: 'outside-pitch', position, sensitivityMPerPixel: null, jacobian: null, rejectionReason: 'Projected point falls outside the configured pitch bounds.' };
+  }
+
+  const derivative = (axis) => {
+    const coordinate = axis === 0 ? u : v;
+    const lowerKey = axis === 0 ? 'minU' : 'minV';
+    const upperKey = axis === 0 ? 'maxU' : 'maxV';
+    const lowerRoom = imageBounds ? coordinate - imageBounds[lowerKey] : Infinity;
+    const upperRoom = imageBounds ? imageBounds[upperKey] - coordinate : Infinity;
+    const pointAt = (offset) => axis === 0 ? safeProject(u + offset, v) : safeProject(u, v + offset);
+
+    if (lowerRoom >= stepPx && upperRoom >= stepPx) {
+      const negative = pointAt(-stepPx), positive = pointAt(stepPx);
+      if (!negative || !positive) return null;
+      return positive.map((value, index) => (value - negative[index]) / (2 * stepPx));
+    }
+    if (upperRoom > 0) {
+      const step = Math.min(stepPx, upperRoom);
+      const positive = pointAt(step);
+      if (!positive) return null;
+      return positive.map((value, index) => (value - position[index]) / step);
+    }
+    if (lowerRoom > 0) {
+      const step = Math.min(stepPx, lowerRoom);
+      const negative = pointAt(-step);
+      if (!negative) return null;
+      return position.map((value, index) => (value - negative[index]) / step);
+    }
+    return null;
+  };
+
+  const du = derivative(0), dv = derivative(1);
+  if (!du || !dv || ![...du, ...dv].every(Number.isFinite)) {
+    return unprojectable('A finite-difference neighbour is unprojectable inside the source frame.');
+  }
+  const jacobian = [[du[0], dv[0]], [du[1], dv[1]]];
+  const j00 = jacobian[0][0], j01 = jacobian[0][1], j10 = jacobian[1][0], j11 = jacobian[1][1];
+  const a = j00 * j00 + j10 * j10;
+  const b = j00 * j01 + j10 * j11;
+  const d = j01 * j01 + j11 * j11;
+  const largestEigenvalue = (a + d + Math.sqrt((a - d) ** 2 + 4 * b * b)) / 2;
+  const determinant = j00 * j11 - j01 * j10;
+  if (!Number.isFinite(largestEigenvalue) || !Number.isFinite(determinant)
+      || largestEigenvalue <= 1e-14 || Math.abs(determinant) <= 1e-12 * Math.max(1, largestEigenvalue)) {
+    return unprojectable('Image-to-pitch Jacobian is singular or numerically unstable at this pixel.');
+  }
   return {
-    status: insidePitch ? 'projected' : 'outside-pitch',
+    status: 'projected',
     position,
-    sensitivityMPerPixel,
+    sensitivityMPerPixel: Math.sqrt(largestEigenvalue),
+    jacobian,
+    rejectionReason: null,
+  };
+}
+
+/**
+ * @typedef {Object} TouchlineProjectionRecord
+ * @property {number|null} sourceTimeSeconds
+ * @property {number|null} frameIndex
+ * @property {{u:number,v:number}|null} imagePoint
+ * @property {string} cameraModel
+ * @property {string|null} calibrationVersion
+ * @property {string|null} entityId
+ * @property {string} source
+ * @property {'invalid-input'|'missing-calibration'|'stale-calibration'|'unprojectable'|'outside-pitch'|'projected'} status
+ * @property {{x:number,y:number}|null} pitchPointMetres
+ * @property {string|null} rejectionReason
+ * @property {{jacobianMetresPerPixel:number[][]|null,localSensitivityMetresPerPixel:number|null,uncertainty:'unavailable'}} quality
+ */
+
+/**
+ * Build the inspectable TCAP record used by renderers and downstream logs.
+ * Geometry and quality logic remain in projectTouchlineObservation; this
+ * wrapper binds the result to its image point, source time, camera model,
+ * calibration version, and entity provenance.
+ * @returns {TouchlineProjectionRecord}
+ */
+export function projectTouchlineRecord({
+  projector,
+  imagePoint,
+  pitch = [FIELD_LENGTH, FIELD_WIDTH],
+  stepPx = 1,
+  imageBounds = null,
+  sourceTimeSeconds = null,
+  frameIndex = null,
+  cameraModel = 'unspecified',
+  calibrationVersion = null,
+  entityId = null,
+  source = 'unspecified',
+  calibrationStatus = 'valid',
+}) {
+  const validImagePoint = Array.isArray(imagePoint) && imagePoint.length === 2
+    && imagePoint.every(Number.isFinite);
+  const validSourceTime = Number.isFinite(sourceTimeSeconds) && sourceTimeSeconds >= 0;
+  const validFrameIndex = Number.isInteger(frameIndex) && frameIndex >= 0;
+  const validTimestamp = validSourceTime || validFrameIndex;
+  const validMetadata = typeof cameraModel === 'string' && cameraModel.length > 0
+    && typeof source === 'string' && source.length > 0;
+  let result;
+  if (!validImagePoint || !validTimestamp || !validMetadata) {
+    result = { status: 'invalid-input', position: null, sensitivityMPerPixel: null };
+  } else if (calibrationStatus === 'missing') {
+    result = { status: 'missing-calibration', position: null, sensitivityMPerPixel: null };
+  } else if (calibrationStatus === 'stale') {
+    result = { status: 'stale-calibration', position: null, sensitivityMPerPixel: null };
+  } else if (calibrationStatus !== 'valid') {
+    result = { status: 'invalid-input', position: null, sensitivityMPerPixel: null };
+  } else {
+    result = projectTouchlineObservation(projector, imagePoint[0], imagePoint[1], pitch, stepPx, imageBounds);
+  }
+
+  const rejectionReasons = {
+    'invalid-input': 'Required observation metadata, image point, or projection input is invalid.',
+    'missing-calibration': 'No camera-to-pitch calibration is available for this frame.',
+    'stale-calibration': 'The camera view changed after this calibration was created.',
+    unprojectable: 'The camera model did not produce a finite ground-plane intersection.',
+    'outside-pitch': 'The projected point falls outside the configured pitch bounds.',
+  };
+  return {
+    sourceTimeSeconds: validSourceTime ? sourceTimeSeconds : null,
+    frameIndex: validFrameIndex ? frameIndex : null,
+    imagePoint: validImagePoint ? { u: imagePoint[0], v: imagePoint[1] } : null,
+    cameraModel: validMetadata ? cameraModel : 'unspecified',
+    calibrationVersion: typeof calibrationVersion === 'string' ? calibrationVersion : null,
+    entityId: entityId == null ? null : String(entityId),
+    source: validMetadata ? source : 'unspecified',
+    status: result.status,
+    pitchPointMetres: result.status === 'projected'
+      ? { x: result.position[0], y: result.position[1] }
+      : null,
+    rejectionReason: result.rejectionReason || rejectionReasons[result.status] || null,
+    quality: {
+      jacobianMetresPerPixel: result.jacobian,
+      localSensitivityMetresPerPixel: result.sensitivityMPerPixel,
+      uncertainty: 'unavailable',
+    },
   };
 }
 
@@ -139,7 +521,7 @@ export function normalizeDflPosition(rawX, rawY, pitchLength = FIELD_LENGTH, pit
   return [rawX + pitchLength / 2, rawY + pitchWidth / 2];
 }
 
-export function interpolateSamples(samples, time, maximumGap = Infinity) {
+export function interpolateSamples(samples, time, maximumGap = 0.25) {
   if (!samples.length || time < samples[0][0] || time > samples.at(-1)[0]) return null;
   let low = 0;
   let high = samples.length - 1;
@@ -167,7 +549,7 @@ export function interpolateSamples(samples, time, maximumGap = Infinity) {
  * Interpolation is only permitted between adjacent valid coordinates and is
  * explicitly marked as a display value, never as a new source observation.
  */
-export function sampleObservationAt(samples, time, maximumGap = Infinity) {
+export function sampleObservationAt(samples, time, maximumGap = 0.25) {
   if (!samples.length || !Number.isFinite(time) || time < samples[0][0] || time > samples.at(-1)[0]) return null;
   let low = 0;
   let high = samples.length - 1;
@@ -213,6 +595,37 @@ export function sampleObservationAt(samples, time, maximumGap = Infinity) {
     sourceState: interpolatedSourceState,
     sourceTimes: [before[0], after[0]],
   };
+}
+
+export function advanceReplayTime(time, elapsedSeconds, playbackRate, duration) {
+  if (![time, elapsedSeconds, playbackRate, duration].every(Number.isFinite)
+      || elapsedSeconds < 0 || playbackRate <= 0 || duration < 0) {
+    throw new RangeError('Replay time, elapsed time, playback rate, and duration must be finite and non-negative (rate must be positive).');
+  }
+  return Math.min(duration, time + elapsedSeconds * playbackRate);
+}
+
+export function compareFrameLuma(previous, current, changedPixelThreshold = 28) {
+  if (!previous || !current || previous.length !== current.length || !previous.length
+      || !Number.isFinite(changedPixelThreshold) || changedPixelThreshold < 0) return null;
+  let absoluteDifference = 0, changedPixels = 0;
+  for (let index = 0; index < previous.length; index += 1) {
+    const difference = Math.abs(previous[index] - current[index]);
+    absoluteDifference += difference;
+    if (difference >= changedPixelThreshold) changedPixels += 1;
+  }
+  return {
+    meanAbsoluteDifference: absoluteDifference / previous.length,
+    changedFraction: changedPixels / previous.length,
+  };
+}
+
+export function isPotentialCameraViewChange(comparison, meanThreshold = 34, changedFractionThreshold = 0.32) {
+  return Boolean(comparison
+    && Number.isFinite(comparison.meanAbsoluteDifference)
+    && Number.isFinite(comparison.changedFraction)
+    && comparison.meanAbsoluteDifference >= meanThreshold
+    && comparison.changedFraction >= changedFractionThreshold);
 }
 
 export function assertMatchData(data) {

@@ -34,12 +34,24 @@ The Touchline spherical-camera ray/ground projection in tracking.js is an indepe
 
 The app does not bundle RF-DETR code or weights. The saved detections are shown as upstream reference outputs and are never described as ground truth, Touchline model predictions, or measured tracking accuracy. The source score is shown only as a detector score.
 
-Touchline's `projectTouchlineObservation` gate and sensitivity diagnostic are original project code under MIT. The ray-to-ground camera model that TCAP uses for the fixed panorama is an existing open-source foundation, attributed above; Touchline does not claim FotMob's private method or global algorithmic novelty.
+Touchline's `projectTouchlineObservation` gate and sensitivity diagnostic are original project code. The ray-to-ground camera model that TCAP uses for the fixed panorama is an existing open-source foundation, attributed above; Touchline does not claim FotMob's private method or global algorithmic novelty.
+
+## Ultralytics YOLO video-analysis integration
+
+- Package: Ultralytics YOLO `8.4.249`; default model: `yolo26n.pt`; supported comparison: `yolo11n.pt`.
+- Package and default model license: AGPL-3.0 by default. The code downloads the weights into the local Ultralytics cache and does not check weights into this repository.
+- Tracking: Ultralytics track mode with `bytetrack.yaml` by default; `botsort.yaml` may be selected for comparisons.
+- Official model documentation: https://docs.ultralytics.com/models/yolo26/ and https://docs.ultralytics.com/modes/track/.
+- Official licensing: https://www.ultralytics.com/license.
+- Model output: generic COCO `person` and `sports ball` labels do not identify football roles, teams, shirt numbers, or names. The optional torso-colour clustering yields arbitrary Team A/Team B groups only.
+- The existing Touchline code was MIT-licensed before this integration. Because Ultralytics states that a combined open-source project must use AGPL-3.0, the application license is changed to GNU AGPL-3.0 for this build. A closed or private commercial broadcaster deployment requires an Ultralytics Enterprise license; do not ship the model path until the required license is in place. The complete license text is in `LICENSE`.
 
 ## Existing application dependencies
 
-- Touchline application code: MIT, see LICENSE.
+- Touchline application code: GNU AGPL-3.0, see LICENSE.
 - TensorFlow.js and COCO-SSD are fetched from jsDelivr only when a user requests local-clip detection. Their package code is Apache-2.0; model-training data rights have not been independently cleared for commercial use.
 - DFL and SkillCorner replay sources and licenses are documented in README.md.
+- Optional full-match evaluation dependencies from `scripts/requirements-evaluation.txt`: ijson 3.6.0 (BSD-3-Clause and ISC), lap 0.5.14 (BSD-2-Clause), NumPy 2.2.6 (BSD-3-Clause), and OpenCV-Python 4.12.0.88 (Apache-2.0). They are used for streaming GSR parsing, one-to-one point assignment, numeric summaries, and video metadata checks; they do not provide model weights or data.
+- Optional Intel GPU inference dependency from `scripts/requirements-openvino.txt`: OpenVINO 2026.5.1 (Apache-2.0). This runtime is installed separately and is not bundled in the browser application.
 
 Every model, package, camera calibration, and dataset has its own provenance. A data license does not grant rights to unrelated broadcast footage.

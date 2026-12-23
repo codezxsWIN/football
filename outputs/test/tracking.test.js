@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
-import { assertMatchData, assignDetections, fitPitchHomography, interpolateSamples, normalizeDflPosition, projectPoint, projectSphericalPitchPoint, projectTouchlineObservation, sampleObservationAt } from '../tracking.js';
+import { advanceReplayTime, appendProjectedTrailSample, assertMatchData, assignDetections, compareFrameLuma, computeVoronoiGrid, countPositionHeatmap, displayPitchY, fitPitchHomography, interpolateSamples, isPotentialCameraViewChange, normalizeDflPosition, projectPoint, projectSphericalPitchPoint, projectTouchlineObservation, projectTouchlineRecord, sampleObservationAt, summarizeMovement, summarizeTeamShape, validatePositionBenchmark } from '../tracking.js';
 
 function loadBundledData(file, variable) {
   const context = { window: {} };
@@ -28,6 +28,78 @@ test('four-point homography maps corners and an interior point', () => {
   assert.ok(centre[0] > 40 && centre[0] < 65 && centre[1] > 25 && centre[1] < 43);
 });
 
+test('known planar points preserve pitch axis direction and 105 by 68 metre scale', () => {
+  const transform = fitPitchHomography([[0, 0], [100, 0], [100, 80], [0, 80]]);
+  const knownPoints = [
+    [[0, 0], [0, 0]],
+    [[50, 0], [52.5, 0]],
+    [[0, 40], [0, 34]],
+    [[50, 40], [52.5, 34]],
+    [[100, 80], [105, 68]],
+  ];
+  for (const [imagePoint, expectedPitchPoint] of knownPoints) {
+    const projected = projectPoint(transform, ...imagePoint);
+    assert.ok(Math.hypot(projected[0] - expectedPitchPoint[0], projected[1] - expectedPitchPoint[1]) < 1e-8,
+      `expected ${imagePoint} to map to ${expectedPitchPoint}, got ${projected}`);
+  }
+});
+
+test('pitch positions render with the declared top-left or bottom-left origin', () => {
+  assert.equal(displayPitchY(0, 68, 'top-left'), 0);
+  assert.equal(displayPitchY(68, 68, 'top-left'), 68);
+  assert.equal(displayPitchY(0, 68, 'bottom-left'), 68);
+  assert.equal(displayPitchY(68, 68, 'bottom-left'), 0);
+  assert.throws(() => displayPitchY(Number.NaN), /finite pitch y/);
+});
+
+test('full-sequence position benchmark must match the loaded source and its denominators', () => {
+  const analysis = {
+    source: { sha256: 'a'.repeat(64), sourceFrameCount: 100 },
+    processing: { model: 'yolo26s.pt', weightsSha256: 'c'.repeat(64), tracker: 'bytetrack.yaml' },
+    pitch: { origin: 'bottom-left' },
+  };
+  const report = {
+    schema: 'touchline-fullmatch-position-benchmark-1.0',
+    source: { videoSha256: 'a'.repeat(64), gsrSha256: 'b'.repeat(64), model: 'yolo26s.pt', weightsSha256: 'c'.repeat(64), tracker: 'bytetrack.yaml', pitchOrigin: 'bottom-left' },
+    evaluation: { frames: 100, sourceFrames: 100, thresholdMetres: 5 },
+    counts: { groundTruthPlayerAndGoalkeeperPositions: 200, validProjectedPersonPositions: 120, matchedPositionsWithinThreshold: 100 },
+    precision: 100 / 120,
+    recall: 0.5,
+    matchedPositionErrorMetres: { count: 100, mean: 1.1, median: 1, p90: 2 },
+  };
+  assert.deepEqual(validatePositionBenchmark(report, analysis), {
+    frames: 100, sourceFrames: 100, fullCoverage: true, thresholdMetres: 5,
+    groundTruthPositions: 200, projectedPositions: 120, matchedPositions: 100,
+    precision: 100 / 120, recall: 0.5, medianErrorMetres: 1, p90ErrorMetres: 2,
+    gsrSha256: 'b'.repeat(64), model: 'yolo26s.pt', tracker: 'bytetrack.yaml',
+  });
+  assert.throws(() => validatePositionBenchmark({ ...report, source: { ...report.source, videoSha256: 'c'.repeat(64) } }, analysis), /does not match/);
+  assert.throws(() => validatePositionBenchmark({ ...report, source: { ...report.source, tracker: 'botsort.yaml' } }, analysis), /model, tracker, pitch origin, or calibration/);
+  assert.throws(() => validatePositionBenchmark({ ...report, precision: 0.9 }, analysis), /numerator and denominator/);
+});
+
+test('video movement trails contain only projected player points and split at gaps and camera changes', () => {
+  const trails = new Map();
+  const frame = (timeSeconds, cameraShotId, status = 'projected', x = 1) => ({
+    timeSeconds, cameraShotId,
+    observations: [
+      { id: 'P0001', class: 'person', teamCluster: 'team-a', projection: { status, pitchPointMetres: status === 'projected' ? { x, y: 2 } : null, calibrationVersion: cameraShotId } },
+      { id: 'B0001', class: 'ball', projection: { status: 'projected', pitchPointMetres: { x: 8, y: 8 } } },
+    ],
+  });
+  appendProjectedTrailSample(trails, frame(0, 'shot-a'));
+  appendProjectedTrailSample(trails, frame(0.2, 'shot-a', 'missing-calibration'));
+  appendProjectedTrailSample(trails, frame(0.4, 'shot-a', 'projected', 2));
+  appendProjectedTrailSample(trails, frame(4, 'shot-a', 'projected', 3));
+  appendProjectedTrailSample(trails, frame(4.2, 'shot-b', 'projected', 4));
+  const track = trails.get('P0001');
+  assert.equal(trails.has('B0001'), false);
+  assert.equal(track.segments.length, 3);
+  assert.deepEqual(track.segments.map((segment) => segment.points.length), [2, 1, 1]);
+  assert.equal(track.segments[0].cameraShot, 'shot-a');
+  assert.equal(track.segments[2].cameraShot, 'shot-b');
+});
+
 test('degenerate calibration is rejected', () => {
   assert.throws(() => fitPitchHomography([[0, 0], [1, 1], [2, 2], [3, 3]]), /stable pitch projection/);
 });
@@ -43,6 +115,51 @@ test('TCAP reports local geometric sensitivity and rejects out-of-pitch points w
   assert.deepEqual(outside.position, [120, 30]);
   assert.equal(projectTouchlineObservation(() => null, 10, 10).status, 'unprojectable');
   assert.equal(projectTouchlineObservation(map, NaN, 10).status, 'invalid-input');
+});
+
+test('TCAP observation records retain timestamp, image point, camera version and explicit rejection state', () => {
+  const projected = projectTouchlineRecord({
+    projector: (u, v) => [2 * u, 2 * v], imagePoint: [10, 12], pitch: [105, 68],
+    sourceTimeSeconds: 1.2, frameIndex: 30, cameraModel: 'planar-homography',
+    calibrationVersion: 'local-planar-2', entityId: 'P04', source: 'local COCO-SSD',
+  });
+  assert.equal(projected.status, 'projected');
+  assert.deepEqual(projected.pitchPointMetres, { x: 20, y: 24 });
+  assert.deepEqual(projected.imagePoint, { u: 10, v: 12 });
+  assert.equal(projected.sourceTimeSeconds, 1.2);
+  assert.equal(projected.frameIndex, 30);
+  assert.equal(projected.calibrationVersion, 'local-planar-2');
+  assert.equal(projected.quality.uncertainty, 'unavailable');
+
+  const missing = projectTouchlineRecord({ imagePoint: [10, 12], frameIndex: 31, cameraModel: 'planar-homography', source: 'local COCO-SSD', calibrationStatus: 'missing' });
+  assert.equal(missing.status, 'missing-calibration');
+  assert.match(missing.rejectionReason, /No camera-to-pitch calibration/);
+  const stale = projectTouchlineRecord({ imagePoint: [10, 12], sourceTimeSeconds: 1.24, cameraModel: 'planar-homography', source: 'local COCO-SSD', calibrationStatus: 'stale' });
+  assert.equal(stale.status, 'stale-calibration');
+  const outside = projectTouchlineRecord({ projector: (u, v) => [u + 200, v], imagePoint: [1, 2], sourceTimeSeconds: 1, cameraModel: 'test', source: 'test' });
+  assert.equal(outside.status, 'outside-pitch');
+  assert.equal(outside.pitchPointMetres, null);
+  const invalid = projectTouchlineRecord({ projector: (u, v) => [u, v], imagePoint: [1, 2], cameraModel: 'test', source: 'test' });
+  assert.equal(invalid.status, 'invalid-input', 'each observation needs a source time or frame index');
+});
+
+test('TCAP uses bounded one-sided edge differences and rejects invalid or singular Jacobians', () => {
+  const bounds = { minU: 0, maxU: 20, minV: 0, maxV: 20 };
+  const map = (u, v) => [2 * u, 3 * v];
+  const edge = projectTouchlineObservation(map, 0, 10, [105, 68], 1, bounds);
+  assert.equal(edge.status, 'projected');
+  assert.deepEqual(edge.jacobian, [[2, 0], [0, 3]]);
+  const oppositeEdge = projectTouchlineObservation(map, 20, 10, [105, 68], 1, bounds);
+  assert.equal(oppositeEdge.status, 'projected');
+  assert.deepEqual(oppositeEdge.jacobian, [[2, 0], [0, 3]]);
+  assert.equal(projectTouchlineObservation(map, -0.1, 10, [105, 68], 1, bounds).status, 'invalid-input');
+
+  const badNeighbour = projectTouchlineObservation((u, v) => (u > 10 ? null : [u, v]), 10, 10, [105, 68], 1, bounds);
+  assert.equal(badNeighbour.status, 'unprojectable');
+  assert.match(badNeighbour.rejectionReason, /finite-difference neighbour/);
+  const singular = projectTouchlineObservation((u) => [u, 10], 10, 10, [105, 68], 1, bounds);
+  assert.equal(singular.status, 'unprojectable');
+  assert.match(singular.rejectionReason, /Jacobian is singular/);
 });
 
 test('global detection assignment avoids the greedy nearest-centre identity switch', () => {
@@ -96,7 +213,8 @@ test('spherical panorama projection maps a real reference detection foot to pitc
 });
 
 test('interpolation preserves uncertainty and refuses to bridge missing coordinates', () => {
-  assert.deepEqual(interpolateSamples([[0, 2, 4, 1], [1, 4, 6, 3]], 0.5), [3, 5, 2]);
+  assert.deepEqual(interpolateSamples([[0, 2, 4, 1], [0.2, 4, 6, 3]], 0.1), [3, 5, 2]);
+  assert.equal(interpolateSamples([[0, 2, 4, 1], [1, 4, 6, 3]], 0.5), null, 'default interpolation ceiling is 0.25 seconds');
   assert.equal(interpolateSamples([[0, 2, 4, 1], [1, null, null, null, false], [2, 4, 6, 3]], 1), null);
   assert.equal(interpolateSamples([[0, 2, 4, 1], [1, 4, 6, 3]], 0.5, 0.25), null);
 });
@@ -106,7 +224,7 @@ test('replay interpolation reports source provenance without calling display val
   assert.deepEqual(sampleObservationAt(dfl, 0), {
     values: [2, 4, 1], displayState: 'source-sample', sourceState: 'unspecified', sourceTimes: [0],
   });
-  assert.deepEqual(sampleObservationAt(dfl, 0.5), {
+  assert.deepEqual(sampleObservationAt(dfl, 0.5, 1), {
     values: [3, 5, 2], displayState: 'display-interpolated', sourceState: 'unspecified', sourceTimes: [0, 1],
   });
 
@@ -121,6 +239,80 @@ test('replay interpolation reports source provenance without calling display val
 test('replay provenance refuses interpolation across missing points or an excessive sample gap', () => {
   assert.equal(sampleObservationAt([[0, 1, 2], [1, 3, 4]], 0.5, 0.2), null);
   assert.equal(sampleObservationAt([[0, 1, 2], [0.5, null, null], [1, 3, 4]], 0.75), null);
+});
+
+test('full-match distance summaries use adjacent valid samples and never bridge gaps', () => {
+  const summary = summarizeMovement([
+    [0, 0, 0, 1], [0.2, 3, 4, 2], [0.4, null, null, null],
+    [1, 10, 10, 6], [1.2, 12, 10, 7],
+  ]);
+  assert.deepEqual(summary, {
+    distanceMetres: 2, peakSampleSpeedMetresPerSecond: 7,
+    validPositions: 4, measuredSteps: 1, skippedIntervals: 1, excludedHighSpeedSteps: 1,
+  });
+  const speedOutlier = summarizeMovement([[0, 0, 0, 0], [0.2, 4, 0, 20], [0.4, 4.2, 0, 1]]);
+  assert.ok(Math.abs(speedOutlier.distanceMetres - 0.2) < 1e-9);
+  assert.equal(speedOutlier.peakSampleSpeedMetresPerSecond, 1);
+  assert.equal(speedOutlier.excludedHighSpeedSteps, 1);
+  assert.throws(() => summarizeMovement([], 0), TypeError);
+});
+
+test('team shape reports real point extents and a unique convex hull', () => {
+  const shape = summarizeTeamShape([[0, 0], [20, 0], [20, 10], [0, 10], [10, 4], [20, 0], [NaN, 3]]);
+  assert.equal(shape.visibleTracks, 6);
+  assert.equal(shape.uniquePositions, 5);
+  assert.equal(shape.lengthMetres, 20);
+  assert.equal(shape.widthMetres, 10);
+  assert.deepEqual(shape.hull, [[0, 0], [20, 0], [20, 10], [0, 10]]);
+  assert.deepEqual(summarizeTeamShape([[2, 3], [2, 3]]).hull, [[2, 3]]);
+  assert.equal(summarizeTeamShape([]), null);
+});
+
+test('heatmap counts 5 m source-position cells and excludes outside samples without clamping', () => {
+  const heatmap = countPositionHeatmap([
+    [0, 0, 0], [0.2, 5, 5], [0.4, 105, 68], [0.6, -0.1, 10], [0.8, null, null],
+  ]);
+  assert.equal(heatmap.columns, 21);
+  assert.equal(heatmap.rows, 14);
+  assert.equal(heatmap.validSamples, 4);
+  assert.equal(heatmap.outOfPitchSamples, 1);
+  assert.equal(heatmap.binnedSamples, 3);
+  assert.deepEqual(heatmap.cells.map(({ column, row, count }) => [column, row, count]), [[0, 0, 1], [1, 1, 1], [20, 13, 1]]);
+  assert.equal(heatmap.cells.at(-1).width, 3);
+  assert.throws(() => countPositionHeatmap([], [0, 68], 5), TypeError);
+});
+
+test('nearest-player grid assigns actual pitch cells to the closest available team point', () => {
+  const grid = computeVoronoiGrid([
+    { trackId: 'H1', team: 'home', x: 2, y: 2 },
+    { trackId: 'A1', team: 'away', x: 8, y: 2 },
+    { trackId: 'A2', team: 'away', x: 11, y: 2 },
+  ], [10, 4], 2);
+  assert.equal(grid.cells.length, 10);
+  assert.equal(grid.availablePlayers, 2);
+  assert.equal(grid.excludedPositions, 1);
+  assert.equal(grid.controlAreaSquareMetres.home + grid.controlAreaSquareMetres.away, 40);
+  assert.equal(grid.cells.find((cell) => cell.column === 1 && cell.row === 0).playerId, 'H1');
+  assert.equal(grid.cells.find((cell) => cell.column === 4 && cell.row === 1).team, 'away');
+  assert.deepEqual(computeVoronoiGrid([], [10, 4], 2).cells, []);
+});
+
+test('replay speed advances recorded time at the selected rate and clamps to passage end', () => {
+  assert.equal(advanceReplayTime(4, 0.2, 0.5, 26), 4.1);
+  assert.equal(advanceReplayTime(4, 0.2, 2, 26), 4.4);
+  assert.equal(advanceReplayTime(25.9, 0.2, 2, 26), 26);
+  assert.throws(() => advanceReplayTime(1, 0.1, 0, 26), RangeError);
+});
+
+test('frame-change guard requires a large full-frame luminance change', () => {
+  const unchanged = compareFrameLuma([10, 20, 30, 40], [10, 20, 30, 40]);
+  assert.deepEqual(unchanged, { meanAbsoluteDifference: 0, changedFraction: 0 });
+  assert.equal(isPotentialCameraViewChange(unchanged), false);
+  const localMotion = compareFrameLuma([0, 0, 0, 0, 0, 0, 0, 0], [100, 0, 0, 0, 0, 0, 0, 0]);
+  assert.equal(isPotentialCameraViewChange(localMotion), false, 'a small changed image region does not clear calibration');
+  const sceneChange = compareFrameLuma(new Array(100).fill(0), new Array(100).fill(100));
+  assert.equal(isPotentialCameraViewChange(sceneChange), true);
+  assert.equal(compareFrameLuma([1, 2], [1]), null);
 });
 
 test('the bundled DFL passage contains 22 players, a ball and source-aligned goal location', () => {

@@ -6,6 +6,8 @@
   "scripts": {
     "start": "python -m http.server 8000",
     "benchmark:video": "node scripts/evaluate_video_reference.mjs",
+    "benchmark:yolo": "node scripts/evaluate_yolo_reference.mjs",
+    "benchmark:trackers": "node scripts/summarize_tracker_comparison.mjs",
     "test": "node --test"
   }
 }
