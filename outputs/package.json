@@ -1,0 +1,11 @@
+{
+  "name": "touchline-football-tracking",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "python -m http.server 8000",
+    "benchmark:video": "node scripts/evaluate_video_reference.mjs",
+    "test": "node --test"
+  }
+}

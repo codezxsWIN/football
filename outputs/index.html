@@ -1,0 +1,520 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101512">
+<title>Touchline | Football tracking</title>
+<style>
+:root{color-scheme:dark;--bg:#101512;--surface:#191f1b;--raised:#202822;--border:#303a33;--text:#edf0e9;--muted:#929c93;--green:#c8f169;--home:#e8dfc2;--away:#ed775b;--ball:#fff}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}button,input,select{font:inherit}button,select{color:var(--text);background:var(--raised);border:1px solid var(--border);border-radius:5px;padding:8px 11px}button{cursor:pointer}button:hover{border-color:#819273}header{height:60px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;padding:0 max(22px,calc((100vw - 1500px)/2));background:#141a16}.brand{font-size:13px;letter-spacing:.17em;font-weight:750}.brand em{font-style:normal;color:var(--green)}.statusbar{color:var(--muted);font-size:11px}.shell{max-width:1500px;margin:auto;padding:21px 22px 32px}.nav{display:flex;gap:5px;border-bottom:1px solid var(--border);margin-bottom:18px}.nav button{border:0;background:none;border-radius:0;padding:10px 13px;color:var(--muted);font-size:12px}.nav button.active{color:var(--green);box-shadow:inset 0 -2px var(--green)}.matchhead{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:15px}.eyebrow{text-transform:uppercase;letter-spacing:.15em;font-size:9px;color:var(--muted)}h1{font-size:21px;letter-spacing:-.035em;font-weight:620;margin:4px 0 0}.matchmeta{font-size:11px;color:var(--muted);text-align:right}.grid{display:grid;grid-template-columns:minmax(0,1fr) 294px;gap:14px}.card{background:var(--surface);border:1px solid var(--border);border-radius:7px;overflow:hidden}.pitchhead{padding:12px 15px;display:flex;justify-content:space-between;align-items:center;gap:10px;border-bottom:1px solid var(--border)}.pitchtitle{font-size:12px;font-weight:600}.small{font-size:10px;color:var(--muted);margin-top:2px}.legend{display:flex;gap:14px;font-size:10px;color:#c3cbc2}.key{display:inline-flex;align-items:center;gap:6px}.dot{width:8px;height:8px;display:inline-block;border-radius:50%}.pitchwrap{padding:14px;background:#151b17}.field{width:100%;display:block;border-radius:3px}.field svg{display:block;width:100%;height:auto;overflow:visible}.pitchbg{fill:#31543a}.stripe{fill:#fff;opacity:.025}.fieldline{fill:none;stroke:#d6e0d4;stroke-opacity:.68;stroke-width:2}.trail{fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;opacity:.75}.marker{cursor:pointer}.marker inferred{opacity:.55}.marker circle{stroke:#111811;stroke-width:2}.player-label{font:600 10px system-ui;fill:#182018;text-anchor:middle;dominant-baseline:central;pointer-events:none}.ballpoint{stroke:#1b211b;stroke-width:2}.controls{padding:12px 14px;border-top:1px solid var(--border)}.playrow{display:flex;align-items:center;gap:10px}.play{width:33px;height:33px;padding:0}.range{flex:1;accent-color:var(--green);height:4px}.clock{width:94px;text-align:right;font:11px ui-monospace,monospace;color:#d4dbd3}.belowcontrols{display:flex;justify-content:space-between;gap:8px;align-items:center;margin-top:10px;font-size:10px;color:var(--muted)}.checkbox{display:flex;align-items:center;gap:6px;cursor:pointer}.checkbox input{accent-color:var(--green)}.side{padding:13px}.side h2{font-size:9px;color:var(--muted);letter-spacing:.14em;text-transform:uppercase;margin:0 0 9px}.sourcebox{border-radius:5px;background:var(--raised);padding:10px;margin-bottom:16px}.sourcename{font-size:12px;font-weight:600}.sourceinfo{font-size:10px;line-height:1.45;color:var(--muted);margin-top:4px}.license{display:inline-block;color:#d2e4a1;border:1px solid #506039;border-radius:3px;padding:2px 5px;font-size:9px;margin-top:7px}.group{margin-bottom:14px}.roster{display:grid;gap:2px;max-height:260px;overflow:auto}.roster button{border:0;background:none;display:grid;grid-template-columns:26px 1fr auto;align-items:center;text-align:left;padding:5px 7px;gap:7px;border-radius:3px;font-size:10px}.roster button:hover,.roster button.selected{background:#29342b}.shirt{font:10px ui-monospace,monospace;color:var(--muted);text-align:center}.role{font-size:9px;color:var(--muted)}.events{list-style:none;margin:0;padding:0;display:grid;gap:2px;max-height:182px;overflow:auto}.events button{width:100%;border:0;background:none;display:grid;grid-template-columns:44px 1fr;gap:6px;text-align:left;padding:6px;border-radius:3px}.events button:hover,.events button.selected{background:#29342b}.eventtime{font:10px ui-monospace,monospace;color:var(--green)}.eventname{font-size:10px}.eventplayer{font-size:9px;color:var(--muted);display:block}.divider{height:1px;background:var(--border);margin:11px 0}.detail{font-size:10px;color:var(--muted);line-height:1.55}.detail strong{color:var(--text);font-weight:550}.spark{width:100%;height:34px;display:block;margin-top:5px}.footer{display:flex;justify-content:space-between;gap:16px;padding:10px 1px;color:#778179;font-size:9px}.liveflag{color:#b7a989}#videoPanel{display:none}.video-layout{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(320px,.8fr);gap:14px}.videobox{background:#060907;position:relative;min-height:250px;aspect-ratio:16/9;display:grid;place-items:center;overflow:hidden}.videobox video{display:block;width:100%;height:100%;object-fit:contain}.videobox canvas{position:absolute;left:0;top:0;width:100%;height:100%;inset:auto;pointer-events:none}.videobox canvas.calibrating{pointer-events:auto;cursor:crosshair}.video-placeholder{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px;color:var(--muted);font-size:12px}.videobox.loaded .video-placeholder{display:none}.video-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px;border-top:1px solid var(--border)}.filepick{position:relative;overflow:hidden}.filepick input{position:absolute;inset:0;opacity:0;cursor:pointer}.notice{padding:10px 12px;font-size:10px;color:#b9c2b9;border-top:1px solid var(--border)}.calstatus{color:var(--green)}.vside{padding:14px}.statekey{display:flex;gap:13px;font-size:10px;color:var(--muted);margin:10px 0}.quality{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:5px}.quality.obs{background:#c8f169}.quality.home{background:#e8dfc2}.quality.away{background:#ed775b}.quality.ref{background:#c8f169}.quality.inf{border:1px dashed #f0a366}.video-stats{font-size:11px;color:var(--muted);line-height:1.8}.is-hidden{display:none!important}@media(max-width:920px){.grid{grid-template-columns:minmax(0,1fr) 260px}.video-layout{grid-template-columns:1fr}.vside{display:grid;grid-template-columns:1fr 1fr;gap:12px}.vside h2{grid-column:1/-1}}@media(max-width:700px){header{padding:0 14px}.shell{padding:15px 10px 24px}.statusbar{display:none}.grid{grid-template-columns:1fr}.side{display:grid;grid-template-columns:1fr 1fr;gap:12px}.side h2{grid-column:1/-1}.pitchhead{align-items:flex-start;flex-direction:column}.legend{gap:11px}.matchmeta{font-size:9px}.matchhead h1{font-size:18px}.footer{flex-direction:column;gap:5px}.belowcontrols{align-items:flex-start;flex-direction:column}.roster{max-height:220px}}
+</style>
+<style>.quality.gsr{background:transparent;border:1.5px solid #e8dfc2}</style>
+<style>.sample-frame-controls{display:flex;align-items:center;gap:8px;padding:10px 12px;border-top:1px solid var(--border);font-size:10px;color:var(--muted)}.sample-frame-controls[hidden]{display:none}.sample-frame-controls label{display:flex;align-items:center;gap:8px;flex:1;min-width:130px}.sample-frame-controls input{flex:1;min-width:40px;accent-color:var(--green)}#sampleFrameReadout{font:10px ui-monospace,monospace;white-space:nowrap}</style></head>
+<body>
+<header><div class="brand">TOUCHLINE <em>/ TRACKING</em></div><div class="statusbar" id="globalStatus">REAL MATCH DATA · LIVE FEED NOT CONNECTED</div></header>
+<main class="shell">
+<nav class="nav" aria-label="Tracking modes"><button id="replayTab" class="active">Match replay</button><button id="videoTab">Analyze video <span style="font-size:9px">· EXPERIMENTAL</span></button></nav>
+<section id="replayPanel">
+<div class="matchhead"><div><div class="eyebrow" id="comp">Recorded match · Bundesliga 2022/23</div><h1 id="matchName">1. FC Köln <span style="color:#758078">vs</span> FC Bayern München</h1></div><div class="matchmeta"><select id="dataset" aria-label="Choose tracking data"><option value="dfl">DFL · optical tracking · 25 Hz</option><option value="skillcorner">SkillCorner · broadcast tracking · 10 Hz</option></select><div id="matchInfo" style="margin-top:6px">27 May 2023 · 1–2</div></div></div>
+<div class="grid"><section class="card"><div class="pitchhead"><div><div class="eyebrow">Player and ball positions</div><div class="pitchtitle" id="passage">Recorded tracking · 26 second passage</div></div><div class="legend"><span class="key"><i class="dot" style="background:var(--home)"></i><span id="homeLabel">Köln</span></span><span class="key"><i class="dot" style="background:var(--away)"></i><span id="awayLabel">Bayern</span></span><span class="key"><i class="dot" style="background:var(--ball)"></i>Ball</span></div></div>
+<div class="pitchwrap"><div class="field"><svg id="matchPitch" viewBox="0 0 1050 680" role="img" aria-label="Recorded player and ball positions on a scale pitch"><defs><clipPath id="pitchClip"><rect x="12" y="12" width="1026" height="656"/></clipPath></defs><rect class="pitchbg" x="12" y="12" width="1026" height="656"/><g class="stripe"><path d="M12 12h143v656H12zm286 0h143v656H298zm286 0h143v656H584zm286 0h156v656H870z"/></g><g class="fieldline"><rect x="25" y="25" width="1000" height="630"/><path d="M525 25v630"/><circle cx="525" cy="340" r="92"/><circle cx="525" cy="340" r="3" fill="#d6e0d4"/><path d="M25 224h130v232H25m0-174h45v116H25m870-174h130v232H895m55-174h75v116h-75"/><path d="M25 314a26 26 0 0 0 0 52m1000-52a26 26 0 0 1 0 52"/></g><g id="matchTrails" clip-path="url(#pitchClip)"></g><g id="matchMarkers" clip-path="url(#pitchClip)"></g><g id="matchEvents"></g></svg></div></div>
+<div class="controls"><div class="playrow"><button class="play" id="matchPlay" aria-label="Play replay">▶</button><input id="matchSeek" class="range" type="range" min="0" max="26" step="0.04" value="10.5" aria-label="Replay time"><div class="clock"><span id="matchClock">00:10.5</span> / 00:26.0</div></div><div class="belowcontrols"><span id="feedLabel">DFL IDSSE · 25 Hz</span><label class="checkbox"><input id="trailsToggle" type="checkbox"> Show selected player trail</label></div></div></section>
+<aside class="card side"><div class="group"><h2>Data source</h2><div class="sourcebox"><div class="sourcename" id="sourceName">DFL IDSSE · TRACAB Gen5</div><div class="sourceinfo" id="sourceDescription">Multi-camera optical position feed, synchronized to analyst-coded events.</div><span class="license" id="licenseBadge">CC BY 4.0 · OPEN DATA</span></div></div><div class="group"><h2>Home roster</h2><div id="homeRoster" class="roster"></div></div><div class="group"><h2>Away roster</h2><div id="awayRoster" class="roster"></div></div><div class="group"><h2>Selected player</h2><div id="playerDetail" class="detail">Select a shirt on the pitch or a roster entry.</div><svg id="speedSpark" class="spark" viewBox="0 0 250 34" aria-label="Selected player speed for the recent passage"></svg></div><div class="group"><h2 id="eventsHeading">Match events</h2><ol id="eventList" class="events"></ol></div></aside></div>
+<footer class="footer"><span id="citation">Bassek et al. (2025), Scientific Data · DFL / Sportec Solutions · Figshare DOI 10.6084/m9.figshare.28196177</span><span class="liveflag">RECORDED FEED · LIVE TRACKING NOT CONNECTED</span></footer>
+</section>
+<section id="videoPanel">
+<div class="matchhead"><div><div class="eyebrow">Local footage analysis · experimental</div><h1>Track visible players from your clip</h1></div><div class="matchmeta">No live match feed · no player identity recognition</div></div>
+<div class="video-layout"><section class="card"><div class="pitchhead"><div><div class="eyebrow">Video input</div><div class="pitchtitle">Reference detections or local clip analysis</div></div><span id="modelState" class="small">Load the rights-cleared sample or choose a clip</span></div><div class="videobox" id="videoBox"><video id="sourceVideo" controls playsinline></video><canvas id="videoOverlay"></canvas><div class="video-placeholder">Load the 20-frame panoramic reference sample or choose a football clip.<br>Local clips stay on this device; detector files load only on request.</div></div><div id="sampleFrameControls" class="sample-frame-controls" hidden><button id="samplePreviousFrame" type="button" aria-label="Previous sample frame">← Frame</button><label for="sampleFrameSeek">Source frame <input id="sampleFrameSeek" type="range" min="0" max="19" step="1" value="0" aria-label="SoccerTrack sample frame"></label><span id="sampleFrameReadout">Frame 0 / 19 · 0.00 s</span><button id="sampleNextFrame" type="button" aria-label="Next sample frame">Frame →</button></div><div class="video-toolbar"><button id="loadReferenceSample">Load 20-frame sample</button><label class="filepick">Open local video…<input id="videoFile" type="file" accept="video/*" aria-label="Choose football video"></label><button id="loadDetector" disabled>Load detector</button><button id="calibrateVideo" disabled>Mark four pitch corners</button><button id="invalidateCalibration" disabled>Camera moved / cut</button><button id="clearVideo" disabled>Clear video</button><span id="calibrationText" class="small calstatus"></span></div><div class="notice">Filled pitch markers are Touchline projections of frozen upstream anonymous tracks. Hollow rings are the matching SoccerTrack v2 GSR player annotations, not Touchline predictions. Projection estimates are frame-matched to source labels; upstream track IDs are not player names. No ball outputs are included. Local video uses a generic person detector and manual planar calibration. After every pan, zoom, or cut, invalidate the old calibration and mark the new view before trusting pitch positions.</div></section>
+<aside class="card vside"><div class="pitchhead"><div><div class="eyebrow">Pitch projection</div><div class="pitchtitle">Projected tracks and annotated positions</div></div><label id="referenceToggleWrap" class="checkbox is-hidden"><input id="showReferencePositions" type="checkbox" checked> Show GSR reference</label></div><div class="pitchwrap"><div class="field"><svg id="videoPitch" viewBox="0 0 1050 680" role="img" aria-label="Projected anonymous tracks and annotated reference positions"><rect class="pitchbg" x="12" y="12" width="1026" height="656"/><g class="fieldline"><rect x="25" y="25" width="1000" height="630"/><path d="M525 25v630"/><circle cx="525" cy="340" r="92"/><circle cx="525" cy="340" r="3" fill="#d6e0d4"/><path d="M25 224h130v232H25m0-174h45v116H25m870-174h130v232H895m55-174h75v116h-75"/></g><g id="referenceMarkers"></g><g id="videoMarkers"></g></svg></div></div><div class="statekey"><span><i class="quality obs"></i>Filled: upstream track projection</span><span><i class="quality gsr"></i>Ring: SoccerTrack GSR reference · jersey labels where available</span></div><div class="video-stats" id="videoStats">No clip loaded.<br>Load the sample to inspect real video detections.</div><div class="divider"></div><div class="detail">The sample uses a fixed spherical camera calibration and real SoccerTrack v2 annotations for the matching frames. Its saved boxes and short-term tracks are frozen upstream FutTraffic outputs, projected by Touchline. The sample is only 20 frames; it does not measure identity continuity, ball tracking, moving-camera calibration, or broadcast-camera performance. Local clips use four manually selected corners and a planar homography.</div></aside></div>
+</section>
+</main>
+<script src="match-data.js"></script><script src="skillcorner-data.js"></script>
+
+<script type="module">
+import { assertMatchData, assignDetections, fitPitchHomography, interpolateSamples, sampleObservationAt, projectPoint, projectSphericalPitchPoint, projectTouchlineObservation } from './tracking.js?v=2';
+const $ = (selector) => document.querySelector(selector);
+const replayTab = $('#replayTab'), videoTab = $('#videoTab'), replayPanel = $('#replayPanel'), videoPanel = $('#videoPanel');
+const datasets = { dfl: window.MATCH_DATA, skillcorner: window.SKILLCORNER_DATA };
+let match = datasets.dfl, currentTime = 10.5, playing = false, selectedId = 'DFL-OBJ-0026PM', lastTick = performance.now(), activeEvent = null;
+const NS = 'http://www.w3.org/2000/svg';
+const xScale = (value) => 25 + value / match.pitch[0] * 1000;
+const yScale = (value) => 25 + value / match.pitch[1] * 630;
+const setSvgAttr = (element, attrs) => Object.entries(attrs).forEach(([key, value]) => element.setAttribute(key, value));
+
+function eventLabel(event) {
+  if (event.type === 'ShotAtGoal') return 'Shot';
+  if (event.type === 'Play') return 'Pass';
+  if (event.type === 'TacklingGame') return 'Tackle';
+  if (event.type === 'BallClaiming') return 'Ball recovery';
+  const label = event.type.replace(/([A-Z])/g, ' $1').replace(/[_-]/g, ' ').trim();
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
+function renderRoster() {
+  for (const team of ['home', 'away']) {
+    const list = $(`#${team}Roster`);
+    list.replaceChildren();
+    match.tracks.filter((track) => track.team === team).forEach((track) => {
+      const button = document.createElement('button');
+      button.classList.toggle('selected', selectedId === track.id);
+      button.setAttribute('aria-label', `${track.number || ''} ${track.name}, ${track.role || 'player'}`);
+      button.innerHTML = `<span class="shirt">${track.number || '·'}</span><span>${track.name}</span><span class="role">${track.role || ''}</span>`;
+      button.addEventListener('click', () => { selectedId = track.id; render(); });
+      list.append(button);
+    });
+  }
+}
+
+function renderEvents() {
+  const list = $('#eventList');
+  list.replaceChildren();
+  match.events.map((event, index) => ({ event, index })).sort((left, right) => left.event.t - right.event.t).forEach(({ event, index }) => {
+    const item = document.createElement('li');
+    const button = document.createElement('button');
+    button.classList.toggle('selected', activeEvent === index);
+    button.innerHTML = `<span class="eventtime">${event.t.toFixed(1)}s</span><span class="eventname">${eventLabel(event)}<span class="eventplayer">${event.player || 'Match event'}</span></span>`;
+    button.addEventListener('click', () => { currentTime = event.t; activeEvent = index; playing = false; render(); });
+    item.append(button);
+    list.append(item);
+  });
+}
+
+function addMarker(parent, x, y, radius, fill, label, selected = false, inferred = false, titleText = '') {
+  const group = document.createElementNS(NS, 'g');
+  group.classList.add('marker');
+  group.style.opacity = inferred ? '.6' : '1';
+  if (selected) group.style.filter = 'drop-shadow(0 0 4px #c8f169)';
+  const circle = document.createElementNS(NS, 'circle');
+  setSvgAttr(circle, { cx: x, cy: y, r: radius, fill, stroke: inferred ? '#f0a366' : '#111811', 'stroke-dasharray': inferred ? '2 2' : 'none' });
+  const title = document.createElementNS(NS, 'title');
+  title.textContent = titleText;
+  circle.append(title);
+  group.append(circle);
+  if (label) {
+    const text = document.createElementNS(NS, 'text');
+    text.setAttribute('x', x); text.setAttribute('y', y + .5); text.setAttribute('class', 'player-label');
+    text.textContent = label;
+    group.append(text);
+  }
+  parent.append(group);
+  return group;
+}
+
+function renderTrail() {
+  const layer = $('#matchTrails');
+  layer.replaceChildren();
+  if (!$('#trailsToggle').checked || !selectedId) return;
+  const track = match.tracks.find((item) => item.id === selectedId);
+  if (!track) return;
+  const maximumGap = 1 / match.fps * 1.5;
+  let segment = [], previous = null, inferred = false;
+  const flush = () => {
+    if (segment.length >= 2) {
+      const trail = document.createElementNS(NS, 'polyline');
+      trail.setAttribute('points', segment.map((sample) => `${xScale(sample[1])},${yScale(sample[2])}`).join(' '));
+      trail.setAttribute('class', 'trail');
+      trail.setAttribute('stroke', track.team === 'home' ? '#e8dfc2' : '#ed775b');
+      if (inferred) trail.setAttribute('stroke-dasharray', '5 4');
+      layer.append(trail);
+    }
+    segment = [];
+  };
+  for (const sample of track.data) {
+    if (sample[0] < currentTime - 8 || sample[0] > currentTime || sample[1] == null) continue;
+    const sampleInferred = match.visibilityFlag && sample[4] === false;
+    if (previous && (sample[0] - previous[0] > maximumGap || sampleInferred !== inferred)) flush();
+    if (!segment.length) inferred = sampleInferred;
+    segment.push(sample); previous = sample;
+  }
+  flush();
+}
+
+function sourceStateLabel(observation) {
+  if (observation.sourceState === 'observed') return 'source-observed';
+  if (observation.sourceState === 'extrapolated') return 'source-extrapolated';
+  return 'source state not supplied';
+}
+
+function renderPlayerDetail(track, observation) {
+  const detail = $('#playerDetail');
+  const spark = $('#speedSpark');
+  spark.replaceChildren();
+  if (!track || !observation) { detail.textContent = 'Select a player on the pitch or in a roster.'; return; }
+  const point = observation.values;
+  const sampleTimes = observation.sourceTimes.map((time) => `${time.toFixed(2)} s`).join(' → ');
+  const provenance = `${sourceStateLabel(observation)} · ${observation.displayState} · source time${observation.sourceTimes.length > 1 ? 's' : ''} ${sampleTimes}`;
+  const speedText = Number.isFinite(point[2]) ? `${(point[2] * 3.6).toFixed(1)} km/h` : 'Speed unavailable';
+  detail.innerHTML = `<strong>${track.number ? `#${track.number} · ` : ''}${track.name}</strong><br>${track.role || 'Player'} · ${provenance}<br>Position ${point[0].toFixed(1)} m × ${point[1].toFixed(1)} m · ${speedText}`;
+  const speed = track.data.filter((sample) => sample[0] >= currentTime - 8 && sample[0] <= currentTime && sample[1] != null && Number.isFinite(sample[3])).map((sample) => sample[3] * 3.6);
+  if (speed.length < 2) return;
+  const maximum = Math.max(30, ...speed);
+  const points = speed.map((value, index) => `${(index / (speed.length - 1)) * 246 + 2},${31 - value / maximum * 27}`).join(' ');
+  const line = document.createElementNS(NS, 'polyline');
+  setSvgAttr(line, { points, fill: 'none', stroke: '#c8f169', 'stroke-width': 1.5 });
+  spark.append(line);
+}
+
+function render() {
+  if (!match) return;
+  $('#matchName').innerHTML = `${match.homeTeam} <span style="color:#758078">vs</span> ${match.awayTeam}`;
+  $('#matchInfo').textContent = `${match.date} · ${match.score}`;
+  $('#homeLabel').textContent = match.homeTeam;
+  $('#awayLabel').textContent = match.awayTeam;
+  $('#passage').textContent = `${match.kickoff} · ${match.duration} second passage`;
+  $('#sourceName').textContent = match.source;
+  $('#sourceDescription').textContent = match.visibilityFlag ? 'Broadcast-derived positions and provider activity labels. Dashed markers show positions the source extrapolated.' : 'Multi-camera optical positions synchronized to analyst-coded events.';
+  $('#eventsHeading').textContent = match.visibilityFlag ? 'Provider activities' : 'Match events';
+  $('#licenseBadge').textContent = `${match.license} · OPEN DATA`;
+  $('#feedLabel').textContent = `${match.source.toUpperCase()} · ${match.fps} HZ`;
+  $('#citation').textContent = match.visibilityFlag ? 'SkillCorner Open Data · MIT · Match 1874553 · 2024/25 A-League' : 'Bassek et al. (2025), Scientific Data · DFL / Sportec Solutions · Figshare DOI 10.6084/m9.figshare.28196177';
+  $('#comp').textContent = match.visibilityFlag ? 'Recorded broadcast-derived tracking · A-League 2024/25' : 'Recorded match · Bundesliga 2022/23';
+  $('#matchSeek').max = match.duration; $('#matchSeek').value = currentTime;
+  $('#matchClock').textContent = `00:${currentTime.toFixed(1).padStart(4, '0')}`;
+  $('#matchPlay').textContent = playing ? 'Ⅱ' : '▶';
+  $('#matchPlay').setAttribute('aria-label', playing ? 'Pause replay' : 'Play replay');
+  renderRoster(); renderEvents(); renderTrail();
+  const markers = $('#matchMarkers'); markers.replaceChildren();
+  const selected = match.tracks.find((track) => track.id === selectedId);
+  let selectedObservation = null;
+  for (const track of match.tracks) {
+    const observation = sampleObservationAt(track.data, currentTime, 1 / match.fps * 1.5);
+    if (!observation) continue;
+    const point = observation.values;
+    const x = xScale(point[0]), y = yScale(point[1]);
+    const displayState = sourceStateLabel(observation);
+    const sampleTimes = observation.sourceTimes.map((time) => `${time.toFixed(2)}s`).join(' → ');
+    const evidence = `${displayState} · ${observation.displayState} · source time${observation.sourceTimes.length > 1 ? 's' : ''} ${sampleTimes}`;
+    if (track.team === 'ball') {
+      const inferred = observation.sourceState === 'extrapolated';
+      addMarker(markers, x, y, 5, '#fff', '', false, inferred, `${track.name} · ${evidence}`);
+      continue;
+    }
+    const isSelected = selectedId === track.id;
+    if (isSelected) selectedObservation = observation;
+    const inferred = observation.sourceState === 'extrapolated';
+    const speedTitle = Number.isFinite(point[2]) ? `${point[2].toFixed(1)} m/s` : 'speed unavailable';
+    const group = addMarker(markers, x, y, isSelected ? 10 : 8, track.team === 'home' ? '#e8dfc2' : '#ed775b', track.number ? String(track.number) : '', isSelected, inferred, `${track.name} · ${evidence} · ${speedTitle}`);
+    group.addEventListener('click', () => { selectedId = track.id; render(); });
+  }
+  renderPlayerDetail(selected, selectedObservation);
+  const eventLayer = $('#matchEvents'); eventLayer.replaceChildren();
+  match.events.forEach((event, index) => {
+    if (!Number.isFinite(event.x) || !Number.isFinite(event.y)) return;
+    const ring = document.createElementNS(NS, 'circle');
+    setSvgAttr(ring, { cx: xScale(event.x), cy: yScale(event.y), r: index === activeEvent ? 12 : 7, fill: 'none', stroke: '#c8f169', 'stroke-width': index === activeEvent ? 2 : 1, opacity: index === activeEvent ? 1 : .45 });
+    const title = document.createElementNS(NS, 'title'); title.textContent = `${eventLabel(event)} · ${event.player || 'Match event'} · ${event.t.toFixed(1)}s`; ring.append(title); eventLayer.append(ring);
+  });
+}
+
+function switchPanel(videoMode) {
+  replayTab.classList.toggle('active', !videoMode); videoTab.classList.toggle('active', videoMode);
+  replayPanel.style.display = videoMode ? 'none' : 'block'; videoPanel.style.display = videoMode ? 'block' : 'none';
+}
+replayTab.addEventListener('click', () => switchPanel(false));
+videoTab.addEventListener('click', () => switchPanel(true));
+$('#dataset').addEventListener('change', (event) => {
+  match = datasets[event.target.value];
+  const result = assertMatchData(match);
+  selectedId = match.tracks.find((track) => track.team === 'home')?.id || '';
+  activeEvent = null; currentTime = match.visibilityFlag ? 0 : 10.5; playing = false;
+  $('#trailsToggle').checked = false;
+  $('#globalStatus').textContent = `${result.players} PLAYER TRACKS · RECORDED ${match.fps} HZ · LIVE FEED NOT CONNECTED`;
+  render();
+});
+$('#matchPlay').addEventListener('click', () => { playing = !playing; if (currentTime >= match.duration && playing) currentTime = 0; render(); });
+$('#matchSeek').addEventListener('input', (event) => { currentTime = Number(event.target.value); activeEvent = null; render(); });
+$('#trailsToggle').addEventListener('change', render);
+requestAnimationFrame(function animationFrame(now) {
+  if (playing) { currentTime = Math.min(match.duration, currentTime + Math.min((now - lastTick) / 1000, .1)); if (currentTime >= match.duration) playing = false; render(); }
+  lastTick = now;
+  requestAnimationFrame(animationFrame);
+});
+assertMatchData(match);
+$('#globalStatus').textContent = '22 PLAYERS + BALL · RECORDED · LIVE FEED NOT CONNECTED';
+render();
+
+const sourceVideo = $('#sourceVideo'), overlay = $('#videoOverlay'), videoCtx = overlay.getContext('2d');
+let objectUrl = null, detector = null, detections = [], activeTracks = [], nextTrackId = 1, homography = null, calibrationPoints = [], calibrationMode = false, lastInference = 0, inferenceBusy = false, inferenceSequence = 0, activeInferenceId = 0, trackingEpoch = 0, videoDetectionTime = -Infinity, videoSamples = [], referenceSample = null, referenceFrameIndex = -1;
+const inferenceFrame = document.createElement('canvas');
+const inferenceContext = inferenceFrame.getContext('2d');
+function resetVideoTracks() {
+  trackingEpoch += 1;
+  activeTracks = []; detections = []; videoSamples = []; nextTrackId = 1; videoDetectionTime = -Infinity;
+  inferenceBusy = false; activeInferenceId = 0;
+}
+function resizeVideoOverlay() {
+  if (!sourceVideo.videoWidth) return;
+  if (overlay.width !== sourceVideo.videoWidth || overlay.height !== sourceVideo.videoHeight) { overlay.width = sourceVideo.videoWidth; overlay.height = sourceVideo.videoHeight; }
+  const box = $('#videoBox');
+  const scale = Math.min(box.clientWidth / sourceVideo.videoWidth, box.clientHeight / sourceVideo.videoHeight);
+  const width = sourceVideo.videoWidth * scale, height = sourceVideo.videoHeight * scale;
+  overlay.style.left = `${(box.clientWidth - width) / 2}px`;
+  overlay.style.top = `${(box.clientHeight - height) / 2}px`;
+  overlay.style.width = `${width}px`; overlay.style.height = `${height}px`;
+  overlay.style.right = 'auto'; overlay.style.bottom = 'auto';
+}
+function paintVideo() {
+  resizeVideoOverlay();
+  if (!overlay.width) return;
+  videoCtx.clearRect(0, 0, overlay.width, overlay.height);
+  for (const point of calibrationPoints) {
+    videoCtx.beginPath(); videoCtx.arc(point[0], point[1], Math.max(6, overlay.width / 110), 0, Math.PI * 2); videoCtx.fillStyle = '#c8f169'; videoCtx.fill();
+  }
+  videoCtx.font = `${Math.max(14, overlay.width / 65)}px system-ui`;
+  const detectionIsCurrent = referenceSample || Math.abs(sourceVideo.currentTime - videoDetectionTime) <= 0.35;
+  if (detectionIsCurrent) detections.forEach((detection) => {
+    videoCtx.strokeStyle = detection.team === 'home' ? '#e8dfc2' : detection.team === 'away' ? '#ed775b' : detection.class === 'sports ball' ? '#fff' : '#c8f169';
+    videoCtx.lineWidth = Math.max(2, overlay.width / 500);
+    videoCtx.strokeRect(...detection.box);
+    const label = detection.id ?? detection.trackId;
+    if (label != null) {
+      videoCtx.fillStyle = videoCtx.strokeStyle;
+      videoCtx.fillText(String(label), detection.box[0], Math.max(15, detection.box[1] - 4));
+    }
+  });
+}
+function drawVideoPitch() {
+  const layer = $('#videoMarkers'); layer.replaceChildren();
+  const referenceLayer = $('#referenceMarkers'); referenceLayer.replaceChildren();
+  const showReference = $('#showReferencePositions').checked;
+  $('#referenceToggleWrap').classList.toggle('is-hidden', !referenceSample);
+  if (referenceSample) {
+    if (showReference) {
+      const reference = referenceSample.groundTruthFrames[String(referenceFrameIndex)] || [];
+      for (const entity of reference) {
+        const [x, y] = entity.position;
+        const marker = document.createElementNS(NS, 'circle');
+        const cx = 25 + x / referenceSample.pitch[0] * 1000;
+        const cy = 25 + y / referenceSample.pitch[1] * 630;
+        const color = entity.team === 'home' ? '#e8dfc2' : '#ed775b';
+        setSvgAttr(marker, { cx, cy, r: 7, fill: '#31543a', 'fill-opacity': 0.48, stroke: color, 'stroke-width': 2 });
+        const title = document.createElementNS(NS, 'title');
+        title.textContent = `SoccerTrack v2 GSR reference · ${entity.team} · jersey ${entity.jersey ?? 'not visible'} · ${x.toFixed(1)} m, ${y.toFixed(1)} m`;
+        marker.append(title); referenceLayer.append(marker);
+      }
+    }
+    const tracks = referenceSample.tracks[String(referenceFrameIndex)] || [];
+    for (const track of tracks) {
+      const observation = projectTouchlineObservation(
+        (u, v) => projectSphericalPitchPoint(referenceSample.projection.camera, u, v),
+        track.foot[0], track.foot[1], referenceSample.pitch,
+      );
+      if (observation.status !== 'projected') continue;
+      const point = observation.position;
+      const color = track.team === 'home' ? '#e8dfc2' : track.team === 'away' ? '#ed775b' : '#c8f169';
+      const sensitivity = Number.isFinite(observation.sensitivityMPerPixel) ? ` · local 1 px sensitivity ${observation.sensitivityMPerPixel.toFixed(2)} m` : '';
+      addMarker(layer, 25 + point[0] / referenceSample.pitch[0] * 1000, 25 + point[1] / referenceSample.pitch[1] * 630, 7, color, String(track.id), false, false, `Touchline projection of upstream anonymous track T${track.id} · ${track.team} · not a named player${sensitivity}`);
+    }
+    return;
+  }
+  const projectionStatus = $('#projectionStatus');
+  if (!homography) {
+    if (projectionStatus) projectionStatus.textContent = 'Pitch projection unavailable · mark this camera view before using pitch positions.';
+    return;
+  }
+  if (Math.abs(sourceVideo.currentTime - videoDetectionTime) > 0.35) {
+    if (projectionStatus) projectionStatus.textContent = 'Waiting for a detector result from the current video frame · stale positions are hidden.';
+    return;
+  }
+  let projected = 0, outsidePitch = 0, unprojectable = 0, personDetections = 0;
+  for (const detection of detections) {
+    if (detection.class !== 'person') continue;
+    personDetections += 1;
+    if (detection.id == null || detection.state !== 'observed') { unprojectable += 1; continue; }
+    const observation = projectTouchlineObservation((u, v) => projectPoint(homography, u, v), detection.x, detection.y);
+    if (observation.status !== 'projected') {
+      if (observation.status === 'outside-pitch') outsidePitch += 1;
+      else unprojectable += 1;
+      continue;
+    }
+    projected += 1;
+    const point = observation.position;
+    const sensitivity = Number.isFinite(observation.sensitivityMPerPixel) ? ` · local sensitivity ${observation.sensitivityMPerPixel.toFixed(2)} m/px` : '';
+    addMarker(layer, 25 + point[0] / 105 * 1000, 25 + point[1] / 68 * 630, 8, '#c8f169', detection.id, false, false, `Visible person · ${detection.id} · observed at ${videoDetectionTime.toFixed(2)} s · detector score ${detection.score.toFixed(2)}${sensitivity}`);
+  }
+  if (projectionStatus) projectionStatus.textContent = personDetections
+    ? `Projection check · ${projected} current-frame players projected · ${outsidePitch} rejected outside pitch · ${unprojectable} unprojectable · calibration accuracy not independently measured.`
+    : 'No person detections in this current frame · no player positions are projected.';
+}
+function updateReferenceFrame(mediaTime = sourceVideo.currentTime) {
+  if (!referenceSample) return;
+  const frameIndex = Math.min(referenceSample.frameCount - 1, Math.max(0, Math.round(mediaTime * referenceSample.frameRate)));
+  if (frameIndex === referenceFrameIndex) return;
+  referenceFrameIndex = frameIndex;
+  $('#sampleFrameSeek').value = String(frameIndex);
+  $('#sampleFrameReadout').textContent = `Frame ${frameIndex} / ${referenceSample.frameCount - 1} · ${(frameIndex / referenceSample.frameRate).toFixed(2)} s`;
+  $('#samplePreviousFrame').disabled = frameIndex <= 0;
+  $('#sampleNextFrame').disabled = frameIndex >= referenceSample.frameCount - 1;
+  detections = frameIndex % referenceSample.detectionStride === 0
+    ? (referenceSample.frames[String(frameIndex)] || [])
+    : [];
+  const tracks = frameIndex % referenceSample.detectionStride === 0
+    ? (referenceSample.tracks[String(frameIndex)] || [])
+    : [];
+  const references = referenceSample.groundTruthFrames[String(frameIndex)] || [];
+  const frameMetrics = referenceSample.positionBenchmark?.perFrame.find((item) => item.clipFrame === frameIndex);
+  const benchmark = referenceSample.positionBenchmark;
+  const frameStatus = tracks.length
+    ? `${frameMetrics?.projectedTracks ?? tracks.length} in-pitch projections · ${references.length} annotated players`
+    : `No tracker output saved · ${references.length} annotated players`;
+  const frameScore = frameMetrics
+    ? `${frameMetrics.matchedWithinThreshold} spatial matches ≤${benchmark.matching.thresholdM} m · median ${frameMetrics.medianErrorM?.toFixed(2) ?? '—'} m`
+    : 'This frame has annotations only; no saved tracker output.';
+  const aggregate = benchmark
+    ? `10 sampled frames · median ${benchmark.matchedPositionErrorM.median.toFixed(2)} m · p90 ${benchmark.matchedPositionErrorM.p90.toFixed(2)} m · point precision ${Math.round(benchmark.precision * 100)}% / recall ${Math.round(benchmark.recall * 100)}% at ≤${benchmark.matching.thresholdM} m · ${benchmark.counts.projectionRejectedOutsidePitch} positions rejected outside pitch · local 1 px sensitivity p90 ${benchmark.localOnePixelSensitivityMPerPixel.p90.toFixed(2)} m/px. Identity accuracy not measured.`
+    : 'No aligned position benchmark available.';
+  $('#videoStats').innerHTML = `<strong>${frameStatus}</strong><br>Source frame ${frameIndex} / ${referenceSample.frameCount - 1} · ${referenceSample.frameRate} fps · detector output every ${referenceSample.detectionStride} frames.<br>${frameScore}<br><span class="small">${aggregate}</span>`;
+  paintVideo();
+  drawVideoPitch();
+}
+function seekReferenceSampleFrame(frameIndex) {
+  if (!referenceSample) return;
+  const index = Math.min(referenceSample.frameCount - 1, Math.max(0, Math.round(frameIndex)));
+  sourceVideo.pause();
+  $('#sampleFrameSeek').value = String(index);
+  $('#sampleFrameReadout').textContent = `Frame ${index} / ${referenceSample.frameCount - 1} · ${(index / referenceSample.frameRate).toFixed(2)} s`;
+  sourceVideo.currentTime = index / referenceSample.frameRate;
+}
+function videoTick(now) {
+  if (referenceSample && sourceVideo.readyState >= 2) updateReferenceFrame();
+  if (!referenceSample && detections.length && Math.abs(sourceVideo.currentTime - videoDetectionTime) > 0.35) {
+    detections = []; paintVideo(); drawVideoPitch();
+    $('#videoStats').textContent = 'Waiting for detections from the current video frame. No stale pitch positions are shown.';
+  }
+  if (sourceVideo.readyState >= 2 && !sourceVideo.paused && detector && !inferenceBusy && now - lastInference > 240) {
+    const frameTime = sourceVideo.currentTime;
+    if (Math.abs(frameTime - videoDetectionTime) > 0.35) { detections = []; drawVideoPitch(); }
+    inferenceFrame.width = sourceVideo.videoWidth; inferenceFrame.height = sourceVideo.videoHeight;
+    inferenceContext.drawImage(sourceVideo, 0, 0, inferenceFrame.width, inferenceFrame.height);
+    const epoch = trackingEpoch, requestId = ++inferenceSequence;
+    activeInferenceId = requestId; inferenceBusy = true; lastInference = now;
+    detector.detect(inferenceFrame, 20, .38).then((results) => {
+      if (epoch !== trackingEpoch || referenceSample) return;
+      const found = results.filter((item) => item.class === 'person' || item.class === 'sports ball').map((item) => ({ class: item.class, x: item.bbox[0] + item.bbox[2] / 2, y: item.bbox[1] + item.bbox[3], box: item.bbox, score: item.score }));
+      const trackPool = activeTracks.filter((track) => frameTime >= track.lastSeenAt && frameTime - track.lastSeenAt <= 1.25);
+      const association = assignDetections(found, trackPool, Math.max(65, sourceVideo.videoWidth * .09), frameTime);
+      for (const pair of association.matches) {
+        const track = trackPool[pair.trackIndex], detection = found[pair.detectionIndex];
+        const elapsed = Math.max(1 / 60, frameTime - track.lastSeenAt);
+        const observedVx = (detection.x - track.x) / elapsed, observedVy = (detection.y - track.y) / elapsed;
+        Object.assign(track, { x: detection.x, y: detection.y, vx: .55 * (track.vx || 0) + .45 * observedVx, vy: .55 * (track.vy || 0) + .45 * observedVy, box: detection.box, score: detection.score, lastSeenAt: frameTime, state: 'observed', missedSince: null });
+        detection.id = track.id; detection.state = 'observed';
+      }
+      for (const trackIndex of association.unmatchedTracks) {
+        const track = trackPool[trackIndex];
+        if (track.state !== 'missing') track.missedSince = frameTime;
+        track.state = 'missing';
+      }
+      activeTracks = trackPool;
+      for (const detectionIndex of association.unmatchedDetections) {
+        const detection = found[detectionIndex], track = { ...detection, id: `${detection.class === 'sports ball' ? 'B' : 'P'}${String(nextTrackId++).padStart(2, '0')}`, vx: 0, vy: 0, lastSeenAt: frameTime, missedSince: null, state: 'observed' };
+        activeTracks.push(track); detection.id = track.id; detection.state = 'observed';
+      }
+      detections = found; videoDetectionTime = frameTime;
+      videoSamples.push(...found.map((item) => ({ time: frameTime, id: item.id, class: item.class, confidence: item.score, state: item.state })));
+      activeTracks = activeTracks.filter((track) => frameTime >= track.lastSeenAt && frameTime - track.lastSeenAt <= 1.25);
+      const people = found.filter((item) => item.class === 'person').length;
+      const missingPeople = activeTracks.filter((track) => track.class === 'person' && track.state === 'missing').length;
+      $('#videoStats').innerHTML = `<strong>${people}</strong> visible person detections · <strong>${found.filter((item) => item.class === 'sports ball').length}</strong> ball detections in this frame.<br>${activeTracks.filter((track) => track.class === 'person' && track.state === 'observed').length} observed anonymous IDs · ${missingPeople} temporarily missing IDs (not projected) · ${frameTime.toFixed(2)} s source time.<br>${homography ? 'Only current-frame player detections are projected. Ball remains image-only because its height is unknown.' : 'Mark pitch corners to project visible player detections. Ball remains image-only.'}<br><span class="small" id="projectionStatus"></span>`;
+      paintVideo(); drawVideoPitch();
+    }).catch((error) => { if (epoch === trackingEpoch) $('#modelState').textContent = `Detection error · ${error.message}`; }).finally(() => { if (activeInferenceId === requestId) inferenceBusy = false; });
+  }
+  requestAnimationFrame(videoTick);
+}
+requestAnimationFrame(videoTick);
+$('#loadReferenceSample').addEventListener('click', async () => {
+  const button = $('#loadReferenceSample');
+  button.disabled = true;
+  $('#modelState').textContent = 'Loading rights-cleared reference clip and saved outputs…';
+  try {
+    const response = await fetch('./data/video-demo/reference-sample.json');
+    if (!response.ok) throw new Error(`Sample metadata request failed (${response.status}).`);
+    referenceSample = await response.json();
+    if (referenceSample.schema !== 'touchline-video-reference-1.1' || referenceSample.frameRate !== 25 || referenceSample.frameCount !== 20 || !referenceSample.positionBenchmark) throw new Error('Reference sample metadata or aligned benchmark does not match the pinned clip.');
+    if (objectUrl) { URL.revokeObjectURL(objectUrl); objectUrl = null; }
+    detector = null; resetVideoTracks(); homography = null; calibrationPoints = []; referenceFrameIndex = -1;
+    sourceVideo.src = './data/video-demo/118575.f0-19.mp4'; sourceVideo.load();
+    $('#videoBox').classList.add('loaded');
+    $('#sampleFrameControls').hidden = false; $('#sampleFrameSeek').value = '0';
+    $('#modelState').textContent = 'SoccerTrack v2 · 20-frame panoramic excerpt · frozen upstream detections';
+    $('#loadDetector').disabled = true; $('#calibrateVideo').disabled = true; $('#invalidateCalibration').disabled = true; $('#clearVideo').disabled = false;
+    $('#calibrationText').textContent = 'Fixed spherical camera · upstream calibration · no camera-motion updates';
+    $('#videoStats').textContent = 'Sample loaded. Play or seek the source clip to inspect the saved detector frames.';
+  } catch (error) {
+    referenceSample = null;
+    $('#modelState').textContent = `Reference sample unavailable · ${error.message}`;
+    button.disabled = false;
+  }
+});
+$('#videoFile').addEventListener('change', (event) => {
+  const file = event.target.files[0]; if (!file) return;
+  if (objectUrl) URL.revokeObjectURL(objectUrl);
+  referenceSample = null; referenceFrameIndex = -1;
+  objectUrl = URL.createObjectURL(file); sourceVideo.src = objectUrl; sourceVideo.load();
+  $('#videoBox').classList.add('loaded'); $('#modelState').textContent = `${file.name} · local clip`;
+  $('#sampleFrameControls').hidden = true;
+  $('#loadDetector').disabled = false; $('#loadReferenceSample').disabled = false; $('#invalidateCalibration').disabled = true; $('#clearVideo').disabled = false;
+  $('#calibrateVideo').textContent = 'Mark four pitch corners'; $('#calibrationText').textContent = 'Manual planar calibration · accuracy not independently measured.';
+  resetVideoTracks(); homography = null; calibrationPoints = []; paintVideo(); drawVideoPitch();
+});
+$('#loadDetector').addEventListener('click', async () => {
+  $('#loadDetector').disabled = true; $('#modelState').textContent = 'Loading TensorFlow.js and COCO-SSD model…';
+  const loadScript = (url) => new Promise((resolve, reject) => {
+    const script = document.createElement('script'); script.src = url; script.onload = resolve; script.onerror = () => reject(new Error(`Could not load ${url}`)); document.head.append(script);
+  });
+  try {
+    if (!window.tf) await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js');
+    if (!window.cocoSsd) await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js');
+    detector = await window.cocoSsd.load({ base: 'lite_mobilenet_v2' });
+    $('#modelState').textContent = 'COCO-SSD loaded · play video to track';
+    $('#calibrateVideo').disabled = false;
+  } catch (error) { $('#modelState').textContent = `Model load failed · ${error.message}`; $('#loadDetector').disabled = false; }
+});
+$('#calibrateVideo').addEventListener('click', () => {
+  if (!sourceVideo.videoWidth) return;
+  homography = null; drawVideoPitch(); $('#invalidateCalibration').disabled = true;
+  sourceVideo.pause(); calibrationPoints = []; calibrationMode = true; overlay.classList.add('calibrating');
+  $('#calibrationText').textContent = 'Click top-left, top-right, bottom-right, bottom-left pitch corners.';
+  $('#calibrateVideo').textContent = 'Select corner 1 / 4'; paintVideo();
+});
+overlay.addEventListener('click', (event) => {
+  if (!calibrationMode) return;
+  const rect = overlay.getBoundingClientRect();
+  calibrationPoints.push([(event.clientX - rect.left) / rect.width * overlay.width, (event.clientY - rect.top) / rect.height * overlay.height]);
+  paintVideo();
+  if (calibrationPoints.length === 4) {
+    try { homography = fitPitchHomography(calibrationPoints); $('#calibrationText').textContent = `Manual mapping at ${sourceVideo.currentTime.toFixed(2)} s · calibration accuracy not measured · invalidate after pan, zoom, or cut.`; $('#calibrateVideo').textContent = 'Recalibrate view'; $('#invalidateCalibration').disabled = false; }
+    catch (error) { $('#calibrationText').textContent = error.message; }
+    calibrationMode = false; overlay.classList.remove('calibrating'); drawVideoPitch();
+  } else $('#calibrateVideo').textContent = `Select corner ${calibrationPoints.length + 1} / 4`;
+});
+$('#invalidateCalibration').addEventListener('click', () => {
+  homography = null; calibrationPoints = []; calibrationMode = false; overlay.classList.remove('calibrating');
+  resetVideoTracks(); paintVideo(); drawVideoPitch();
+  $('#calibrationText').textContent = `Camera view invalidated at ${sourceVideo.currentTime.toFixed(2)} s · pitch projection paused until recalibration.`;
+  $('#calibrateVideo').textContent = 'Mark four pitch corners'; $('#calibrateVideo').disabled = !detector;
+  $('#invalidateCalibration').disabled = true;
+});
+$('#clearVideo').addEventListener('click', () => {
+  if (objectUrl) { URL.revokeObjectURL(objectUrl); objectUrl = null; }
+  referenceSample = null; referenceFrameIndex = -1; resetVideoTracks(); homography = null; calibrationPoints = [];
+  sourceVideo.pause(); sourceVideo.removeAttribute('src'); sourceVideo.load(); $('#videoBox').classList.remove('loaded');
+  $('#sampleFrameControls').hidden = true;
+  drawVideoPitch(); paintVideo(); $('#videoStats').textContent = 'Video cleared.';
+  $('#modelState').textContent = 'Load the rights-cleared sample or choose a clip'; $('#calibrationText').textContent = '';
+  $('#calibrateVideo').textContent = 'Mark four pitch corners';
+  $('#loadReferenceSample').disabled = false; $('#loadDetector').disabled = true; $('#calibrateVideo').disabled = true; $('#invalidateCalibration').disabled = true; $('#clearVideo').disabled = true;
+});
+$('#showReferencePositions').addEventListener('change', drawVideoPitch);
+$('#sampleFrameSeek').addEventListener('input', (event) => seekReferenceSampleFrame(Number(event.target.value)));
+$('#samplePreviousFrame').addEventListener('click', () => seekReferenceSampleFrame(Number($('#sampleFrameSeek').value) - 1));
+$('#sampleNextFrame').addEventListener('click', () => seekReferenceSampleFrame(Number($('#sampleFrameSeek').value) + 1));
+sourceVideo.addEventListener('seeking', () => { if (!referenceSample) { resetVideoTracks(); paintVideo(); drawVideoPitch(); } });
+sourceVideo.addEventListener('seeked', () => { paintVideo(); updateReferenceFrame(); });
+sourceVideo.addEventListener('timeupdate', updateReferenceFrame);
+sourceVideo.addEventListener('loadedmetadata', () => { resizeVideoOverlay(); paintVideo(); updateReferenceFrame(); });
+window.addEventListener('resize', () => { resizeVideoOverlay(); paintVideo(); });
+</script>
+</body>
+</html>
+

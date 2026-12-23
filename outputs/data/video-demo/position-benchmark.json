@@ -1,0 +1,151 @@
+{
+  "schema": "touchline-projection-benchmark-1.0",
+  "scope": "TCAP projection of frozen upstream anonymous track footpoints on a short annotated panoramic excerpt. This is not end-to-end Touchline detection or identity-tracking accuracy.",
+  "clip": "SoccerTrack v2 sequence 118575, 20-frame excerpt",
+  "sampleRateHz": 12.5,
+  "sampledFrames": [
+    0,
+    2,
+    4,
+    6,
+    8,
+    10,
+    12,
+    14,
+    16,
+    18
+  ],
+  "frameAlignment": {
+    "clipFrameZero": 6000,
+    "frameRate": 25,
+    "videoEvidenceUrl": "https://raw.githubusercontent.com/danrublop/futtraffic/729c384b45500910e06357537ec720604103bda2/model/validation/n37_full_half.py",
+    "annotationFrameIdZero": 3000001,
+    "annotationFrameEvidenceUrl": "https://github.com/AtomScott/SoccerTrack-v2/blob/main/docs/format-gsr.md",
+    "method": "The upstream source records the MOT clip as half-video frames 6000–11999 and documents a pixel-identical frame-0 join. GSR image IDs use a 3000001 prefix; subtracting that base yields the 0-based half-video frame index."
+  },
+  "projection": "Touchline Camera-Aware Projection (TCAP): projectTouchlineObservation in tracking.js wraps projectSphericalPitchPoint with a no-clamp pitch gate and a central-difference local image-to-pitch sensitivity diagnostic.",
+  "matching": {
+    "method": "Independent per-frame Hungarian assignment by Euclidean pitch distance; pairs beyond the threshold remain unmatched.",
+    "thresholdM": 5,
+    "identityTrackingEvaluated": false,
+    "identityTrackingReason": "Upstream anonymous track IDs do not map to SoccerTrack GSR player IDs in this sample."
+  },
+  "counts": {
+    "annotatedPlayerPositions": 220,
+    "upstreamTrackPositionsSubmitted": 156,
+    "inPitchProjectedTrackPositions": 146,
+    "matchedWithinThreshold": 139,
+    "projectionRejectedOutsidePitch": 10
+  },
+  "precision": 0.952054794520548,
+  "recall": 0.6318181818181818,
+  "rateDefinitions": {
+    "precision": "Matched in-pitch projected positions divided by all in-pitch projected positions; positions rejected outside the pitch are reported separately.",
+    "recall": "Matched in-pitch projected positions divided by annotated players on frames where upstream track outputs were saved."
+  },
+  "matchedPositionErrorM": {
+    "count": 139,
+    "mean": 2.488431188065505,
+    "median": 2.243117983053171,
+    "p90": 3.9359208810472026
+  },
+  "localOnePixelSensitivityMPerPixel": {
+    "count": 146,
+    "median": 0.318488896636711,
+    "p90": 0.44521284961335417,
+    "interpretation": "Largest singular value of the local pixel-to-pitch Jacobian. This is a geometric sensitivity measure, not a calibrated probability or measured error bound."
+  },
+  "perFrame": [
+    {
+      "clipFrame": 0,
+      "halfVideoFrame": 6000,
+      "upstreamTrackOutputs": 14,
+      "projectedTracks": 13,
+      "annotatedPlayers": 22,
+      "matchedWithinThreshold": 13,
+      "medianErrorM": 2.338265631613719
+    },
+    {
+      "clipFrame": 2,
+      "halfVideoFrame": 6002,
+      "upstreamTrackOutputs": 14,
+      "projectedTracks": 13,
+      "annotatedPlayers": 22,
+      "matchedWithinThreshold": 13,
+      "medianErrorM": 2.2915277110889725
+    },
+    {
+      "clipFrame": 4,
+      "halfVideoFrame": 6004,
+      "upstreamTrackOutputs": 15,
+      "projectedTracks": 14,
+      "annotatedPlayers": 22,
+      "matchedWithinThreshold": 13,
+      "medianErrorM": 2.3415487029509467
+    },
+    {
+      "clipFrame": 6,
+      "halfVideoFrame": 6006,
+      "upstreamTrackOutputs": 15,
+      "projectedTracks": 14,
+      "annotatedPlayers": 22,
+      "matchedWithinThreshold": 13,
+      "medianErrorM": 2.332928670741971
+    },
+    {
+      "clipFrame": 8,
+      "halfVideoFrame": 6008,
+      "upstreamTrackOutputs": 15,
+      "projectedTracks": 14,
+      "annotatedPlayers": 22,
+      "matchedWithinThreshold": 14,
+      "medianErrorM": 2.2392846931544717
+    },
+    {
+      "clipFrame": 10,
+      "halfVideoFrame": 6010,
+      "upstreamTrackOutputs": 15,
+      "projectedTracks": 14,
+      "annotatedPlayers": 22,
+      "matchedWithinThreshold": 14,
+      "medianErrorM": 2.2778410475751727
+    },
+    {
+      "clipFrame": 12,
+      "halfVideoFrame": 6012,
+      "upstreamTrackOutputs": 17,
+      "projectedTracks": 16,
+      "annotatedPlayers": 22,
+      "matchedWithinThreshold": 15,
+      "medianErrorM": 2.303189130418122
+    },
+    {
+      "clipFrame": 14,
+      "halfVideoFrame": 6014,
+      "upstreamTrackOutputs": 17,
+      "projectedTracks": 16,
+      "annotatedPlayers": 22,
+      "matchedWithinThreshold": 14,
+      "medianErrorM": 2.2190281964633556
+    },
+    {
+      "clipFrame": 16,
+      "halfVideoFrame": 6016,
+      "upstreamTrackOutputs": 17,
+      "projectedTracks": 16,
+      "annotatedPlayers": 22,
+      "matchedWithinThreshold": 15,
+      "medianErrorM": 2.121354932214033
+    },
+    {
+      "clipFrame": 18,
+      "halfVideoFrame": 6018,
+      "upstreamTrackOutputs": 17,
+      "projectedTracks": 16,
+      "annotatedPlayers": 22,
+      "matchedWithinThreshold": 15,
+      "medianErrorM": 2.191458962650789
+    }
+  ],
+  "limitation": "The clip covers 20 frames and projections are saved every second frame. The frozen detector and track outputs are from FutTraffic, not Touchline. No identity, temporal continuity, ball tracking, moving-camera, or broadcast-camera performance is measured."
+}
