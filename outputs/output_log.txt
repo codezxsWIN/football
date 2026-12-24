@@ -1,0 +1,4 @@
+Model yolo26s.pt · tracker bytetrack.yaml · 1280 × 720 · 25 fps · device cpu · decode opencv-cpu · stride 1
+Processed frame 0/10
+Wrote C:\Users\aksha\football\outputs\analyses\test_debug_3\analysis.json
+230 observed person detections · 0 valid pitch projections · 20 colour-grouped IDs · 1.1137 s/frame

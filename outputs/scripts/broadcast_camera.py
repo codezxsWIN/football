@@ -224,6 +224,9 @@ def estimate_frame_delta_homography(
         return None, len(src), float("inf")
 
     dst_int = np.round(dst).astype(int)
+    # Clamp indices to valid range to avoid out-of-bounds
+    dst_int[:, 0] = np.clip(dst_int[:, 0], 0, player_mask.shape[1] - 1)
+    dst_int[:, 1] = np.clip(dst_int[:, 1], 0, player_mask.shape[0] - 1)
     bg_only = player_mask[dst_int[:, 1], dst_int[:, 0]] > 0
     src, dst = src[bg_only], dst[bg_only]
     if len(src) < min_inliers:

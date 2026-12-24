@@ -1,0 +1,21 @@
+{
+  "id": "01958f91",
+  "status": "completed",
+  "video_path": "C:\\Users\\aksha\\clip_play.mp4",
+  "video_hash": "1dde9d1fc932bdef",
+  "started_at": "2026-12-23T20:56:12.516666",
+  "completed_at": "2026-12-23T20:56:28.315354",
+  "progress": 100.0,
+  "current_frame": 0,
+  "total_frames": 0,
+  "fps": 0.0,
+  "output_dir": "C:\\Users\\aksha\\football\\outputs\\outputs\\analyses\\1dde9d1fc932bdef",
+  "error": null,
+  "config": {
+    "confidence": 0.1,
+    "image_size": 960,
+    "max_frames": 10,
+    "calibration": "C:/Users/aksha/football/outputs/test_calibration.json",
+    "four_way_teams": true
+  }
+}

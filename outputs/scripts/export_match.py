@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from tactical_metrics import compute_match_tactical_analytics
+# Has tactical metrics: False
 
 
 def load_analysis_frames(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:

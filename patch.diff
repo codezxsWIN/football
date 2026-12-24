@@ -1,0 +1,1840 @@
+From f28de796922de05e78675b9297c612a30c89f321 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 08:57:51 +0530
+Subject: [PATCH] fix: headless analysis past camera cuts, honest job server,
+ clean UI state
+
+Root causes of "not analysing":
+- fixed camera mode stopped at the first detected camera cut, so every run on
+  broadcast footage ended after a few seconds regardless of --max-frames
+- with no calibration file the analyzer opened a click-to-calibrate GUI on
+  frame 0 (title card), which a background job cannot answer
+- hybrid broadcast tracker only started when a 4-point matrix existed
+- model.track(persist=False) is ignored once trackers are registered, so
+  tracker state silently carried across cuts
+- team colour feature dropped every low-saturation pixel, so white kits never
+  produced a feature and one team vanished
+- HUD/inspector values were hardcoded in the page markup and never cleared
+- analysis frame lookup ignored the start offset and clamped to the last frame
+
+Changes:
+- analyze_video.py: --no-calibration pixel-space mode (runs past cuts, numbered
+  shots, unique track ids, explicit tracker reset), TOUCHLINE_NONINTERACTIVE
+  guard, Lab-space torso colour with grass mask, adaptive team clustering
+- scripts/play_segment.py: auto-detect where play starts, with evidence
+- server/touchline_server.py: stdlib job server; a job is "completed" only if
+  the analyzer exits 0 and wrote at least one frame
+- index.html: Open Clip uploads and shows real progress; full reset of stale
+  readouts; no overlay or numbers outside the analysed range
+- analysis-time.js: pure time to frame mapping with start offset
+- tests: 17 new Python tests, 6 new Node tests
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QfR19xjErdjjeXqWXU4pMd
+---
+ .gitignore                              |   2 +
+ outputs/RUN_LOCAL.md                    |  51 +++
+ outputs/analysis-time.js                |  15 +
+ outputs/index.html                      | 176 ++++++---
+ outputs/package.json                    |   5 +-
+ outputs/scripts/analyze_video.py        |  88 ++++-
+ outputs/scripts/play_segment.py         |  90 +++++
+ outputs/scripts/test_pixel_mode.py      | 184 +++++++++
+ outputs/scripts/test_play_segment.py    |  56 +++
+ outputs/server/start.py                 |  47 +++
+ outputs/server/test_touchline_server.py | 182 +++++++++
+ outputs/server/touchline_server.py      | 480 ++++++++++++++++++++++++
+ outputs/test/analysis-time.test.js      |  42 +++
+ 13 files changed, 1353 insertions(+), 65 deletions(-)
+ create mode 100644 outputs/RUN_LOCAL.md
+ create mode 100644 outputs/analysis-time.js
+ create mode 100644 outputs/scripts/play_segment.py
+ create mode 100644 outputs/scripts/test_pixel_mode.py
+ create mode 100644 outputs/scripts/test_play_segment.py
+ create mode 100644 outputs/server/start.py
+ create mode 100644 outputs/server/test_touchline_server.py
+ create mode 100644 outputs/server/touchline_server.py
+ create mode 100644 outputs/test/analysis-time.test.js
+
+diff --git a/.gitignore b/.gitignore
+index 050de82..bc16b14 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -17,3 +17,5 @@ outputs/data/runs/
+ 118575_2nd.json
+ *.gsr.json
+ 
++
++outputs/analyses/
+diff --git a/outputs/RUN_LOCAL.md b/outputs/RUN_LOCAL.md
+new file mode 100644
+index 0000000..adc3ee4
+--- /dev/null
++++ b/outputs/RUN_LOCAL.md
+@@ -0,0 +1,51 @@
++# Run Touchline on a real broadcast clip
++
++## 1. Start everything (one command)
++
++```
++cd outputs
++npm start
++```
++
++Opens the page on http://localhost:8000 and the analysis server on http://localhost:8001.
++Needs only Python 3.10+ and the vision packages already used by `scripts/analyze_video.py`
++(`pip install -r scripts/requirements-vision.txt`).
++
++## 2. Analyse a clip from the page
++
++1. Click **Open Clip** and pick the video.
++2. The page uploads it, finds where play starts (skips title cards and intros), and shows
++   `ANALYSING 37% · 92/250F · ETA 1m 12s`. A failed run shows the real error instead.
++3. When done, the video jumps to the analysed range and boxes appear on the players.
++   Outside that range the overlay and the HUD are empty on purpose.
++
++Options go in the page URL: `?frames=500&start=10500&tracker=botsort.yaml&confidence=0.15&imageSize=1600&device=cpu&detectFps=5`
++
++## 3. Same thing from the command line (no browser, no calibration clicks)
++
++```
++python scripts/play_segment.py "videoplayback (2).mp4"
++python scripts/analyze_video.py "videoplayback (2).mp4" --no-calibration --camera-mode broadcast --start-frame 10500 --max-frames 250 --output analyses/run1 --format ndjson --no-annotated-video
++```
++
++`--no-calibration` gives boxes, track IDs and team colours in pixel space. Metre values (speed in km/h,
++line height, back-line width) need a pitch calibration and are `null` without one.
++
++## 4. Check a result is real
++
++- `analysis.ndjson`: first line is a header. Look at `frameCountProcessed` and `stoppedAtCameraChange`
++  (must be `null`; if it holds a message the run stopped early at a camera cut).
++- Count frames: every line after the first is one frame.
++
++## Why earlier runs stopped after 80 to 211 frames
++
++The default fixed-camera mode stopped at the first detected camera cut, and with no calibration file
++it opened a click-to-calibrate window on frame 0 (the title card). `--no-calibration` runs past cuts,
++resets the tracker at each one, and never opens a window.
++
++## Tests
++
++```
++npm test          # Node: 32 tests
++npm run test:py   # Python: 49 tests
++```
+diff --git a/outputs/analysis-time.js b/outputs/analysis-time.js
+new file mode 100644
+index 0000000..b0be55a
+--- /dev/null
++++ b/outputs/analysis-time.js
+@@ -0,0 +1,15 @@
++// Pure time <-> analysis-frame mapping. An analysis can start part-way through a video
++// (source.startFrame), so video time must be shifted by that offset and must NOT be clamped
++// to the last analysed frame: outside the analysed range there is nothing to draw.
++export function analysisFrameForTime({ currentTime, fps, startFrame = 0, frameCountProcessed }) {
++  if (!Number.isFinite(currentTime) || !Number.isFinite(fps) || fps <= 0 || !Number.isInteger(frameCountProcessed) || frameCountProcessed <= 0) return -1;
++  const index = Math.round(currentTime * fps) - (startFrame || 0);
++  return index >= 0 && index < frameCountProcessed ? index : -1;
++}
++
++export function videoTimeForAnalysisFrame({ frameIndex, fps, startFrame = 0, frameCountProcessed }) {
++  if (!Number.isFinite(fps) || fps <= 0 || !Number.isFinite(frameIndex)) return 0;
++  const last = Math.max(0, (frameCountProcessed || 1) - 1);
++  const clamped = Math.min(last, Math.max(0, Math.round(frameIndex)));
++  return ((startFrame || 0) + clamped) / fps;
++}
+diff --git a/outputs/index.html b/outputs/index.html
+index 00000b1..2aef080 100644
+--- a/outputs/index.html
++++ b/outputs/index.html
+@@ -665,12 +665,12 @@ input[type="file"]{display:none}
+         </div>
+         <div class="metric-hero-row">
+           <div class="hero-stat">
+-            <span class="hero-val" id="leftLineHeight">54.4</span>
++            <span class="hero-val" id="leftLineHeight">—</span>
+             <span class="hero-unit">m</span>
+           </div>
+           <div class="sub-stack">
+-            <div class="sub-item"><span class="sub-bar cyan"></span><div><strong id="leftBackWidth">40.1 m</strong><span>Back Width</span></div></div>
+-            <div class="sub-item"><span class="sub-bar"></span><div><strong id="leftProjected">14</strong><span>In-Pitch</span></div></div>
++            <div class="sub-item"><span class="sub-bar cyan"></span><div><strong id="leftBackWidth">—</strong><span>Back Width</span></div></div>
++            <div class="sub-item"><span class="sub-bar"></span><div><strong id="leftProjected">0</strong><span>In-Pitch</span></div></div>
+           </div>
+         </div>
+         <div class="seg-meter-wrap">
+@@ -688,7 +688,7 @@ input[type="file"]{display:none}
+             </div>
+             <span class="card-title">Player Velocity</span>
+           </div>
+-          <span class="badge" id="gaugeTrackBadge">P0002</span>
++          <span class="badge" id="gaugeTrackBadge">—</span>
+         </div>
+         <div class="gauge-body">
+           <div class="radial-wrap">
+@@ -697,13 +697,13 @@ input[type="file"]{display:none}
+               <path class="radial-arc" id="speedGaugeArc" d="M 24 94 A 46 46 0 1 1 96 94" stroke-dasharray="216" stroke-dashoffset="120"/>
+             </svg>
+             <div class="radial-center">
+-              <span class="radial-num" id="gaugeSpeedVal">15.9</span>
++              <span class="radial-num" id="gaugeSpeedVal">—</span>
+               <span class="radial-sub">KM/H</span>
+             </div>
+           </div>
+           <div class="sub-stack">
+-            <div class="sub-item"><span class="sub-bar amber"></span><div><strong id="gaugeNearest">8.2 m</strong><span>Nearest</span></div></div>
+-            <div class="sub-item"><span class="sub-bar cyan"></span><div><strong id="gaugePeak">21.4</strong><span>Clip Peak</span></div></div>
++            <div class="sub-item"><span class="sub-bar amber"></span><div><strong id="gaugeNearest">—</strong><span>Nearest</span></div></div>
++            <div class="sub-item"><span class="sub-bar cyan"></span><div><strong id="gaugePeak">—</strong><span>Clip Peak</span></div></div>
+             <div class="sub-item"><span class="sub-bar red"></span><div><strong id="gaugeBall">—</strong><span>Ball km/h</span></div></div>
+           </div>
+         </div>
+@@ -718,12 +718,12 @@ input[type="file"]{display:none}
+             </div>
+             <span class="card-title">Key Moments</span>
+           </div>
+-          <span class="badge" id="frameCounterBadge">F04 / 19</span>
++          <span class="badge" id="frameCounterBadge">CLIP</span>
+         </div>
+         <div class="event-feed" id="eventFeedList"></div>
+         <div class="guard-footer">
+-          <span id="guardStatusText">GSR 14/22 ≤5m</span>
+-          <span style="color:var(--emerald)" id="guardMedianText">2.14 m med</span>
++          <span id="guardStatusText">GSR n/a</span>
++          <span style="color:var(--emerald)" id="guardMedianText">—</span>
+         </div>
+       </section>
+     </aside>
+@@ -732,10 +732,10 @@ input[type="file"]{display:none}
+     <main class="center-col">
+       <!-- Compact KPI bar shown only on narrower desktop (<1320px like 1130x1000) -->
+       <div class="compact-kpi-bar" aria-label="Compact telemetry summary">
+-        <div class="compact-kpi"><span>Line Height</span><strong id="cLineHeight">54.4 m</strong></div>
+-        <div class="compact-kpi"><span id="cSpeedLbl">P0002 Speed</span><strong id="cSpeedVal">15.9 km/h</strong></div>
+-        <div class="compact-kpi"><span>Back Width</span><strong id="cBackWidth">40.1 m</strong></div>
+-        <div class="compact-kpi"><span>GSR ≤5m</span><strong id="cGsrVal">14/22</strong></div>
++        <div class="compact-kpi"><span>Line Height</span><strong id="cLineHeight">—</strong></div>
++        <div class="compact-kpi"><span id="cSpeedLbl">Player Speed</span><strong id="cSpeedVal">—</strong></div>
++        <div class="compact-kpi"><span>Back Width</span><strong id="cBackWidth">—</strong></div>
++        <div class="compact-kpi"><span>GSR ≤5m</span><strong id="cGsrVal">—</strong></div>
+       </div>
+ 
+       <!-- Video Player Pro Stage -->
+@@ -748,15 +748,15 @@ input[type="file"]{display:none}
+           <div class="hud-strip">
+             <div class="hud-cell">
+               <span class="hud-lbl">Line Height</span>
+-              <span class="hud-num" id="hudLineHeight">54.4<span>m</span></span>
++              <span class="hud-num" id="hudLineHeight">—<span>m</span></span>
+             </div>
+             <div class="hud-cell">
+-              <span class="hud-lbl" id="hudPlayerLabel">P0002 Speed</span>
+-              <span class="hud-num" id="hudPlayerSpeed">15.9<span>km/h</span></span>
++              <span class="hud-lbl" id="hudPlayerLabel">Player Speed</span>
++              <span class="hud-num" id="hudPlayerSpeed">—<span>km/h</span></span>
+             </div>
+             <div class="hud-cell">
+               <span class="hud-lbl">Back Width</span>
+-              <span class="hud-num" id="hudBackLineWidth">40.1<span>m</span></span>
++              <span class="hud-num" id="hudBackLineWidth">—<span>m</span></span>
+             </div>
+             <div class="hud-cell">
+               <span class="hud-lbl">Ball Speed</span>
+@@ -764,7 +764,7 @@ input[type="file"]{display:none}
+             </div>
+           </div>
+           <div class="hud-right-badges">
+-            <span class="badge ok" id="hudConfBadge">HIGH CONF</span>
++            <span class="badge" id="hudConfBadge">NO ANALYSIS</span>
+           </div>
+         </div>
+ 
+@@ -833,7 +833,7 @@ input[type="file"]{display:none}
+             </div>
+             <span class="card-title">2D Tactical Radar</span>
+           </div>
+-          <span class="badge" id="radarCountLabel">14 IN-PITCH</span>
++          <span class="badge" id="radarCountLabel">NO ANALYSIS</span>
+         </div>
+         <div class="radar-canvas-wrap">
+           <canvas id="videoPitchCanvas" width="620" height="402"></canvas>
+@@ -844,20 +844,20 @@ input[type="file"]{display:none}
+       <section class="card inspector-card">
+         <div class="card-head">
+           <div class="card-title-grp">
+-            <span class="card-title mono" id="spcName" style="font-size:13.5px">P0002</span>
+-            <span class="badge ok">TRACKED</span>
+-            <span class="badge team-b" id="spcTeam">TEAM-B</span>
++            <span class="card-title mono" id="spcName" style="font-size:13.5px">—</span>
++            <span class="badge" id="spcTrackedBadge">NO TRACK</span>
++            <span class="badge" id="spcTeam">—</span>
+           </div>
+           <select id="videoTrackSelect" class="sel" disabled aria-label="Select tracked player" style="max-width:106px"><option value="">Tracks</option></select>
+         </div>
+ 
+         <div class="kv-grid">
+-          <div class="kv-cell"><span class="kv-k">Instant Speed</span><span class="kv-v emerald" id="spcSpeed">15.9 km/h</span></div>
+-          <div class="kv-cell"><span class="kv-k">Pitch Position</span><span class="kv-v" id="spcPos">59.8 × 47.5 m</span></div>
+-          <div class="kv-cell"><span class="kv-k">Nearest Player</span><span class="kv-v" id="spcNearest">P0003 · 8.2 m</span></div>
+-          <div class="kv-cell"><span class="kv-k">Confidence</span><span class="kv-v" id="spcConf">0.73 · High</span></div>
+-          <div class="kv-cell"><span class="kv-k">1px Sensitivity</span><span class="kv-v" id="spcSens">0.12 m/px</span></div>
+-          <div class="kv-cell"><span class="kv-k">Camera Model</span><span class="kv-v" id="spcCamera">Spherical</span></div>
++          <div class="kv-cell"><span class="kv-k">Instant Speed</span><span class="kv-v emerald" id="spcSpeed">—</span></div>
++          <div class="kv-cell"><span class="kv-k">Pitch Position</span><span class="kv-v" id="spcPos">—</span></div>
++          <div class="kv-cell"><span class="kv-k">Nearest Player</span><span class="kv-v" id="spcNearest">—</span></div>
++          <div class="kv-cell"><span class="kv-k">Confidence</span><span class="kv-v" id="spcConf">—</span></div>
++          <div class="kv-cell"><span class="kv-k">1px Sensitivity</span><span class="kv-v" id="spcSens">—</span></div>
++          <div class="kv-cell"><span class="kv-k">Camera Model</span><span class="kv-v" id="spcCamera">—</span></div>
+         </div>
+ 
+         <div class="roster-section">
+@@ -983,6 +983,7 @@ import {
+   validatePositionBenchmark,
+ } from './tracking.js?v=10';
+ import { drawBroadcastVideoOverlay, drawRadarPitchCanvas, drawTelemetryChart } from './broadcast-overlay.js?v=6';
++import { analysisFrameForTime, videoTimeForAnalysisFrame } from './analysis-time.js?v=1';
+ 
+ const $ = (sel) => document.querySelector(sel);
+ 
+@@ -1504,7 +1505,8 @@ function updateDashboardWidgets(frame, metrics) {
+   $('#hudBallSpeed').innerHTML = Number.isFinite(metrics?.ballSpeedKmh) ? `${metrics.ballSpeedKmh.toFixed(1)}<span>km/h</span>` : '—<span>km/h</span>';
+ 
+   const confBadge = $('#hudConfBadge'), leftConf = $('#leftConfBadge');
+-  const confText = has ? (isLow ? 'LOW CONF' : 'HIGH CONF') : 'READY';
++  const hasMetres = Number.isFinite(shape?.lineHeightMetres) || Number.isFinite(spd);
++  const confText = has ? (hasMetres ? (isLow ? 'LOW CONF' : 'HIGH CONF') : 'PIXEL ONLY') : 'READY';
+   confBadge.textContent = confText;
+   confBadge.className = `badge ${isLow ? 'warn' : 'ok'}`;
+   leftConf.textContent = has ? (isLow ? 'LOW' : 'HIGH') : '—';
+@@ -1535,6 +1537,7 @@ function updateDashboardWidgets(frame, metrics) {
+     if ($('#videoTrackSelect') && $('#videoTrackSelect').value !== targetObs.id) $('#videoTrackSelect').value = targetObs.id;
+     const team = targetObs.teamCluster || 'unknown';
+     $('#spcName').textContent = targetObs.displayName || targetObs.id;
++    $('#spcTrackedBadge').textContent = 'TRACKED'; $('#spcTrackedBadge').className = 'badge ok';
+     const tBadge = $('#spcTeam');
+     tBadge.textContent = team.toUpperCase();
+     tBadge.className = `badge ${team === 'team-a' ? 'team-a' : 'team-b'}`;
+@@ -1549,6 +1552,30 @@ function updateDashboardWidgets(frame, metrics) {
+   }
+ }
+ 
++function clearHudReadouts(statusText = 'No analysis') {
++  // Every readout that can show a measurement goes back to an honest empty state.
++  selectedTrackId = null;
++  updateDashboardWidgets(null, null);
++  const dash = '—';
++  $('#hudConfBadge').textContent = statusText.toUpperCase(); $('#hudConfBadge').className = 'badge';
++  $('#guardStatusText').textContent = 'GSR n/a'; $('#cGsrVal').textContent = dash; $('#guardMedianText').textContent = dash;
++  $('#gaugeSpeedVal').textContent = dash; $('#gaugeTrackBadge').textContent = dash;
++  $('#spcName').textContent = dash; $('#spcTeam').textContent = dash; $('#spcTeam').className = 'badge';
++  $('#spcTrackedBadge').textContent = 'NO TRACK'; $('#spcTrackedBadge').className = 'badge';
++  for (const id of ['spcSpeed', 'spcPos', 'spcNearest', 'spcConf', 'spcSens', 'spcCamera']) $(`#${id}`).textContent = dash;
++  $('#leftProjected').textContent = '0'; $('#radarCountLabel').textContent = statusText.toUpperCase();
++  $('#videoStats').textContent = statusText;
++  renderPlayerRosterPills(null);
++}
++function resetAnalysisDisplay(statusText = 'No analysis') {
++  telemetrySeries = { lineHeight: [], backLineWidth: [], speedByTrack: new Map() };
++  timelineEventsList = [];
++  clearHudReadouts(statusText);
++  $('#frameCounterBadge').textContent = 'CLIP';
++  $('#eventFeedList').dataset.sig = ''; renderEventFeed(-1);
++  drawVideoPitch();
++}
++
+ function updateBottomScrubber(totalFrames, frameIdx, timeSec) {
+   const fps = analysisResults?.source?.fps || referenceSample?.frameRate || 25;
+   const denom = Math.max(1, (totalFrames || 1) - 1);
+@@ -1557,7 +1584,8 @@ function updateBottomScrubber(totalFrames, frameIdx, timeSec) {
+   $('#timelineFill').style.width = `${pct.toFixed(2)}%`;
+   $('#timelinePlayhead').style.left = `${pct.toFixed(2)}%`;
+   $('#videoTimelineBar').setAttribute('aria-valuenow', String(Math.round(pct)));
+-  const totalSec = totalFrames > 1 ? (totalFrames - 1) / fps : (Number.isFinite(sourceVideo.duration) ? sourceVideo.duration : 0);
++  const analysisStartSec = (analysisResults?.source?.startFrame || 0) / fps;
++  const totalSec = totalFrames > 1 ? analysisStartSec + (totalFrames - 1) / fps : (Number.isFinite(sourceVideo.duration) ? sourceVideo.duration : 0);
+   $('#videoTimeReadout').innerHTML = `${formatClock(timeSec)} <span>/ ${formatClock(totalSec)}</span>`;
+   $('#frameCounterBadge').textContent = totalFrames ? `F${String(Math.max(0, frameIdx)).padStart(2, '0')} / ${totalFrames - 1}` : 'CLIP';
+   $('#videoPlayBtn').textContent = sourceVideo.paused ? '▶' : 'Ⅱ';
+@@ -1677,6 +1705,7 @@ function paintVideo() {
+     videoCtx.fillStyle = '#4ce384'; videoCtx.fill();
+   }
+   const importedFrame = currentImportedFrame();
++  if (analysisResults && !importedFrame && analysisFrameIndex < 0) clearHudReadouts('Outside analysed range');
+   const visibleDetections = analysisResults
+     ? (importedFrame?.observations || []).map((item) => ({
+         class: item.class === 'ball' ? 'sports ball' : 'person',
+@@ -1800,15 +1829,18 @@ function drawVideoPitch() {
+ 
+ function seekToFrame(frameIndex) {
+   const fps = analysisResults?.source?.fps || referenceSample?.frameRate || 25;
+-  const maxF = (analysisResults?.frameCountProcessed || referenceSample?.frameCount || 1) - 1;
+-  const idx = Math.min(maxF, Math.max(0, Math.round(frameIndex)));
+   sourceVideo.pause();
+-  sourceVideo.currentTime = idx / fps;
++  sourceVideo.currentTime = videoTimeForAnalysisFrame({
++    frameIndex, fps, startFrame: analysisResults?.source?.startFrame || 0,
++    frameCountProcessed: analysisResults?.frameCountProcessed || referenceSample?.frameCount || 1,
++  });
+ }
+ function analysisFrameAtCurrentTime() {
+   if (!analysisResults) return -1;
+-  const idx = Math.max(0, Math.round(sourceVideo.currentTime * analysisResults.source.fps));
+-  return Math.min(idx, analysisResults.frameCountProcessed - 1);
++  return analysisFrameForTime({
++    currentTime: sourceVideo.currentTime, fps: analysisResults.source.fps,
++    startFrame: analysisResults.source.startFrame || 0, frameCountProcessed: analysisResults.frameCountProcessed,
++  });
+ }
+ function updateReferenceFrame(mediaTime = sourceVideo.currentTime) {
+   if (!referenceSample) return;
+@@ -2076,11 +2108,57 @@ function handleLocalVideoSelect(file) {
+   analysisResults = null; analysisIndex = null; analysisBenchmark = null; analysisFrameIndex = -1; previousAnalysisFrame = null;
+   editableAnalysisFrames = null; timelineEventsList = []; sourceFile = file; referenceSample = null; referenceFrameIndex = -1;
+   populateVideoTrackSelector(null); clearPositionBenchmarkSummary();
++  resetAnalysisDisplay('Not analysed');
+   objectUrl = URL.createObjectURL(file); sourceVideo.src = objectUrl; sourceVideo.load();
+   $('#videoBox').classList.add('loaded'); $('#modelState').textContent = `${file.name.slice(0, 22)} · LOCAL`;
+   $('#loadDetector').disabled = false; $('#clearVideo').disabled = false; $('#invalidateCalibration').disabled = true;
+   resetVideoTracks(); homography = null; calibrationPoints = [];
+   updateBottomScrubber(0, 0, 0);
++  void startBackendAnalysis(file);
++}
++
++// ---- Backend analysis (server/touchline_server.py). Open Clip uploads the video, shows real progress, imports the result.
++const BACKEND_URL = new URLSearchParams(location.search).get('backend') || 'http://localhost:8001';
++let analysisJobToken = 0, activeJobId = null;
++const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
++function setEngineStatus(text) { $('#modelState').textContent = text; }
++async function cancelActiveJob() {
++  analysisJobToken += 1;
++  const id = activeJobId; activeJobId = null;
++  if (id) { try { await fetch(`${BACKEND_URL}/api/jobs/${id}`, { method: 'DELETE' }); } catch {} }
++}
++async function startBackendAnalysis(file) {
++  await cancelActiveJob();
++  const token = analysisJobToken;
++  const params = new URLSearchParams(location.search);
++  try {
++    const health = await fetch(`${BACKEND_URL}/api/health`, { cache: 'no-store' }).catch(() => null);
++    if (!health || !health.ok) { setEngineStatus('LOCAL · analysis server offline (run npm start)'); return; }
++    setEngineStatus('UPLOADING CLIP…');
++    const query = new URLSearchParams({ filename: file.name, startFrame: params.get('start') || 'auto', maxFrames: params.get('frames') || '250' });
++    for (const key of ['tracker', 'model', 'confidence', 'imageSize', 'device', 'detectFps', 'camera']) if (params.get(key)) query.set(key, params.get(key));
++    const created = await fetch(`${BACKEND_URL}/api/jobs?${query}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
++    const job0 = await created.json();
++    if (!created.ok) throw new Error(job0.error || `server error ${created.status}`);
++    if (token !== analysisJobToken) { fetch(`${BACKEND_URL}/api/jobs/${job0.id}`, { method: 'DELETE' }).catch(() => {}); return; }
++    activeJobId = job0.id;
++    let job = job0;
++    while (job.status === 'queued' || job.status === 'running') {
++      await sleep(1000);
++      if (token !== analysisJobToken) return;
++      job = await (await fetch(`${BACKEND_URL}/api/jobs/${job0.id}`, { cache: 'no-store' })).json();
++      const eta = Number.isFinite(job.etaSeconds) ? ` · ETA ${formatEtaSeconds(job.etaSeconds)}` : '';
++      const from = job.startFrame != null ? ` · from ${formatClock(job.startFrame / (job.fps || 25))}` : '';
++      setEngineStatus(job.status === 'queued' ? 'QUEUED…' : `ANALYSING ${Math.floor(job.progress || 0)}% · ${job.framesProcessed}/${job.targetFrames || '?'}F${eta}${from}`);
++    }
++    if (job.status !== 'completed') throw new Error((job.error || `job ${job.status}`).split('\n')[0]);
++    const blob = await (await fetch(`${BACKEND_URL}/api/jobs/${job0.id}/result`)).blob();
++    if (token !== analysisJobToken) return;
++    await importAnalysisFile(new File([blob], 'analysis.ndjson', { type: 'application/x-ndjson' }), { fromBackend: true, job });
++  } catch (err) {
++    if (token === analysisJobToken) setEngineStatus(`ANALYSIS FAILED · ${String(err.message).slice(0, 90)}`);
++    console.error('Touchline analysis failed:', err);
++  }
+ }
+ $('#videoFile').addEventListener('change', (e) => handleLocalVideoSelect(e.target.files[0]));
+ $('#btnOpenVideo').addEventListener('click', () => $('#videoFile').click());
+@@ -2089,26 +2167,35 @@ $('#btnImportAnalysis').addEventListener('click', () => $('#analysisFile').click
+ $('#btnImportBenchmark').addEventListener('click', () => $('#benchmarkFile').click());
+ $('#btnImportProgress').addEventListener('click', () => $('#progressFile').click());
+ 
+-$('#analysisFile').addEventListener('change', async (e) => {
+-  const file = e.target.files[0]; e.currentTarget.value = '';
+-  if (!file) return;
++async function importAnalysisFile(file, { fromBackend = false, job = null } = {}) {
+   try {
+     if (!sourceFile || !sourceVideo.videoWidth) throw new Error('Open matching local video first.');
+     const isNd = /\.(ndjson|jsonl)$/i.test(file.name);
+     let result, nextIdx = null;
+     if (isNd) { const ix = await readNdjsonAnalysis(file); result = ix.metadata; nextIdx = { file, offsets: ix.offsets, metadata: result, currentFrame: null, request: 0 }; }
+     else { result = JSON.parse(await file.text()); validateAnalysisMetadata(result); }
+-    if (result.source.filename !== sourceFile.name || result.source.sizeBytes !== sourceFile.size) throw new Error('Video filename/size mismatch.');
++    // A server result was produced from this exact upload, so only the byte size must agree (the server may sanitise the filename).
++    if (!fromBackend && result.source.filename !== sourceFile.name) throw new Error('Video filename/size mismatch.');
++    if (result.source.sizeBytes !== sourceFile.size) throw new Error('Video filename/size mismatch.');
+     if (result.source.edgeFingerprintSha256 && await edgeFingerprint(sourceFile) !== result.source.edgeFingerprintSha256) throw new Error('Video fingerprint mismatch.');
+-    analysisResults = result; analysisIndex = nextIdx; analysisBenchmark = null; analysisFrameIndex = 0; previousAnalysisFrame = null; selectedTrackId = null;
++    resetAnalysisDisplay('Loading analysis');
++    analysisResults = result; analysisIndex = nextIdx; analysisBenchmark = null; analysisFrameIndex = -1; previousAnalysisFrame = null; selectedTrackId = null;
+     editableAnalysisFrames = Array.isArray(result.frames) ? result.frames : null;
+     timelineEventsList = (Array.isArray(result.calibration?.shots) ? result.calibration.shots.slice(1).map((s) => ({ frameIndex: s.startFrame, label: `Shot ${s.id}` })) : []);
+     populateVideoTrackSelector(result); resetVideoTracks(); clearPositionBenchmarkSummary();
+-    $('#modelState').textContent = `${result.processing.model} · ${result.frameCountProcessed}F`;
++    const start = result.source.startFrame || 0, fps = result.source.fps || 25;
++    const startNote = fromBackend && job ? ` · starts ${formatClock(start / fps)}${job.autoStart ? ' (auto)' : ''}` : (start ? ` · starts ${formatClock(start / fps)}` : '');
++    $('#modelState').textContent = `${result.processing.model} · ${result.frameCountProcessed}F${startNote}`;
+     $('#clearVideo').disabled = false;
+-    if (analysisIndex) await loadIndexedAnalysisFrame(0); else { paintVideo(); drawVideoPitch(); }
++    if (fromBackend) sourceVideo.currentTime = start / fps; // jump to the analysed range
++    analysisFrameIndex = analysisFrameAtCurrentTime();
++    if (analysisIndex) await loadIndexedAnalysisFrame(Math.max(0, analysisFrameIndex)); else { paintVideo(); drawVideoPitch(); }
+     void precomputeTelemetrySeries(result, isNd ? file : null);
+   } catch (err) { $('#modelState').textContent = `IMPORT ERR · ${err.message}`; }
++}
++$('#analysisFile').addEventListener('change', async (e) => {
++  const file = e.target.files[0]; e.currentTarget.value = '';
++  if (file) await importAnalysisFile(file);
+ });
+ 
+ $('#benchmarkFile').addEventListener('change', async (e) => {
+@@ -2129,8 +2216,9 @@ $('#clearVideo').addEventListener('click', () => {
+   referenceSample = null; sourceFile = null; analysisResults = null; analysisIndex = null; analysisBenchmark = null;
+   analysisFrameIndex = -1; previousAnalysisFrame = null; editableAnalysisFrames = null; timelineEventsList = []; selectedTrackId = null;
+   telemetrySeries = { lineHeight: [], backLineWidth: [], speedByTrack: new Map() };
++  void cancelActiveJob();
+   populateVideoTrackSelector(null); resetVideoTracks(); homography = null; calibrationPoints = [];
+-  clearPositionBenchmarkSummary(); renderProgressPanel(null);
++  clearPositionBenchmarkSummary(); renderProgressPanel(null); resetAnalysisDisplay('No analysis');
+   sourceVideo.pause(); sourceVideo.removeAttribute('src'); sourceVideo.load();
+   $('#videoBox').classList.remove('loaded'); $('#clearVideo').disabled = true; $('#modelState').textContent = 'READY';
+   updateDashboardWidgets(null, null); updateBottomScrubber(0, 0, 0); renderHoverTraceChart(); drawVideoPitch(); paintVideo();
+diff --git a/outputs/package.json b/outputs/package.json
+index b016338..89a906f 100644
+--- a/outputs/package.json
++++ b/outputs/package.json
+@@ -4,10 +4,11 @@
+   "private": true,
+   "type": "module",
+   "scripts": {
+-    "start": "python -m http.server 8000",
++    "start": "python server/start.py",
+     "benchmark:video": "node scripts/evaluate_video_reference.mjs",
+     "benchmark:yolo": "node scripts/evaluate_yolo_reference.mjs",
+     "benchmark:trackers": "node scripts/summarize_tracker_comparison.mjs",
+-    "test": "node --test"
++    "test": "node --test",
++    "test:py": "python -m pytest -q scripts/test_pixel_mode.py scripts/test_play_segment.py scripts/test_analyze_video.py scripts/test_broadcast_camera.py scripts/test_speed_utils.py scripts/test_tactical_metrics.py scripts/test_tracking_quality.py server/test_touchline_server.py"
+   }
+ }
+diff --git a/outputs/scripts/analyze_video.py b/outputs/scripts/analyze_video.py
+index f1dba13..f3b84c9 100644
+--- a/outputs/scripts/analyze_video.py
++++ b/outputs/scripts/analyze_video.py
+@@ -319,6 +319,11 @@ def declared_shot_boundary(boundaries: dict[int, int], frame_index: int, active_
+ 
+ 
+ def choose_four_pitch_corners(video: Path) -> tuple[np.ndarray, dict]:
++    if os.environ.get("TOUCHLINE_NONINTERACTIVE") == "1":
++        raise ValueError(
++            "No calibration was supplied and interactive calibration is disabled (TOUCHLINE_NONINTERACTIVE=1). "
++            "Pass --calibration, --shot-calibrations, or --no-calibration (pixel-space analysis without metre values)."
++        )
+     capture = cv2.VideoCapture(str(video))
+     ok, frame = capture.read()
+     capture.release()
+@@ -456,48 +461,63 @@ def tcap_project(projector, point: list[float], frame_size: tuple[int, int], cal
+ 
+ 
+ def torso_feature(frame: np.ndarray, box: list[int]) -> list[float] | None:
++    """Kit-colour feature in Lab space from the torso, with grass removed.
++
++    The previous feature discarded every low-saturation pixel, which threw away white kits
++    entirely (a white-shirt team produced no feature and never got a team label). Lab keeps
++    white, black, and saturated kits on one comparable scale; only grass-green pixels are masked.
++    """
+     x1, y1, x2, y2 = box
+     width, height = x2 - x1, y2 - y1
+     left, right = max(0, x1 + round(width * 0.2)), min(frame.shape[1], x2 - round(width * 0.2))
+-    top, bottom = max(0, y1 + round(height * 0.2)), min(frame.shape[0], y1 + round(height * 0.6))
+-    if right - left < 4 or bottom - top < 4:
++    top, bottom = max(0, y1 + round(height * 0.18)), min(frame.shape[0], y1 + round(height * 0.55))
++    if right - left < 3 or bottom - top < 3:
+         return None
+-    crop = frame[top:bottom, left:right]
++    crop = np.ascontiguousarray(frame[top:bottom, left:right])
+     hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV).reshape(-1, 3)
+-    valid = hsv[(hsv[:, 1] >= 35) & (hsv[:, 2] >= 35)]
+-    if len(valid) < 8:
++    # OpenCV hue is 0-179; grass is roughly 30-90 with real saturation
++    grass = (hsv[:, 0] >= 30) & (hsv[:, 0] <= 90) & (hsv[:, 1] >= 45) & (hsv[:, 2] >= 30)
++    lab = cv2.cvtColor(crop, cv2.COLOR_BGR2LAB).reshape(-1, 3).astype(np.float64)
++    kit = lab[~grass]
++    if len(kit) < 8:
+         return None
+-    hue = float(np.median(valid[:, 0])) * (2 * math.pi / 180)
+-    saturation = float(np.median(valid[:, 1])) / 255
+-    value = float(np.median(valid[:, 2])) / 255
+-    return [saturation * math.cos(hue), saturation * math.sin(hue), value * 0.35]
++    lightness = float(np.median(kit[:, 0])) / 255.0
++    a_channel = (float(np.median(kit[:, 1])) - 128.0) / 128.0
++    b_channel = (float(np.median(kit[:, 2])) - 128.0) / 128.0
++    # Lightness is weighted so white vs dark kits separate, chroma separates blue vs red vs yellow
++    return [lightness, a_channel * 1.4, b_channel * 1.4]
+ 
+ 
+ def cluster_teams(track_features: dict[str, list[list[float]]]) -> dict[str, str]:
+-    usable = [(track_id, np.median(np.asarray(features), axis=0)) for track_id, features in track_features.items() if len(features) >= 3]
++    """Split tracks into two teams with k-means; far outliers (referee, goalkeeper) stay unlabelled."""
++    usable = [(track_id, np.median(np.asarray(features), axis=0)) for track_id, features in track_features.items() if len(features) >= 2]
+     if len(usable) < 4:
+         return {}
+     values = np.asarray([feature for _, feature in usable], dtype=np.float64)
+-    first = 0
++    first = int(np.argmax(np.linalg.norm(values - np.median(values, axis=0), axis=1)))
+     second = int(np.argmax(np.linalg.norm(values - values[first], axis=1)))
+     centroids = np.asarray([values[first], values[second]])
+-    if np.linalg.norm(centroids[0] - centroids[1]) < 0.18:
++    if np.linalg.norm(centroids[0] - centroids[1]) < 0.12:
+         return {}
+     labels = np.zeros(len(values), dtype=int)
+-    for _ in range(40):
++    for _ in range(60):
+         distances = np.linalg.norm(values[:, None, :] - centroids[None, :, :], axis=2)
+         new_labels = np.argmin(distances, axis=1)
+         updated = np.asarray([values[new_labels == group].mean(axis=0) if np.any(new_labels == group) else centroids[group] for group in (0, 1)])
+         if np.array_equal(labels, new_labels) and np.allclose(updated, centroids):
++            labels = new_labels
+             break
+         labels, centroids = new_labels, updated
+     if np.any(np.bincount(labels, minlength=2) < 2):
+         return {}
++    # Outlier gate adapts to cluster spread so a tight cluster still rejects referees
++    spreads = [float(np.linalg.norm(values[labels == g] - centroids[g], axis=1).std()) for g in (0, 1)]
++    gate = max(0.18, 3.0 * max(spreads))
+     first_seen_cluster = int(labels[0])
+     mapping = {first_seen_cluster: "team-a", 1 - first_seen_cluster: "team-b"}
+     result = {}
+     for (track_id, feature), label in zip(usable, labels):
+-        if np.linalg.norm(feature - centroids[label]) <= 0.42:
++        if np.linalg.norm(feature - centroids[label]) <= gate:
+             result[track_id] = mapping[int(label)]
+     return result
+ 
+@@ -555,6 +575,23 @@ def load_yolo_model(model_argument: str, device: str | None = None) -> tuple[obj
+     return model, weight_path
+ 
+ 
++def reset_model_tracker(model: object) -> None:
++    """Reset Ultralytics trackers explicitly. model.track(persist=False) is ignored once trackers
++    are registered on some versions, so tracker state silently carried across camera cuts."""
++    predictor = getattr(model, "predictor", None)
++    for tracker in list(getattr(predictor, "trackers", None) or []):
++        try:
++            tracker.reset()
++        except Exception:  # noqa: BLE001 - a failed reset must not abort the run
++            pass
++    standalone = getattr(model, "_tracker", None)
++    if standalone is not None and hasattr(standalone, "reset"):
++        try:
++            standalone.reset()
++        except Exception:  # noqa: BLE001
++            pass
++
++
+ def _detect_with_tiling_or_roi(
+     model: object,
+     frame: np.ndarray,
+@@ -719,7 +756,12 @@ def run(args: argparse.Namespace) -> dict:
+ 
+     source_sha256 = sha256_file(video)
+     shot_plans = None
+-    if args.shot_calibrations:
++    pixel_mode = bool(getattr(args, "no_calibration", False))
++    if pixel_mode:
++        # Headless pixel-space analysis: detection, tracking and teams run; no metre values are produced.
++        matrix = None
++        calibration = {"cameraModel": "uncalibrated-pixel-space", "version": None, "pitchOrigin": "top-left", "note": "No pitch calibration; projection status is missing-calibration for every observation."}
++    elif args.shot_calibrations:
+         shot_plans, calibration = load_shot_calibrations(Path(args.shot_calibrations).resolve(), source_sha256, source_frame_count, fps, (width, height))
+         matrix = None
+     elif args.calibration:
+@@ -842,6 +884,7 @@ def run(args: argparse.Namespace) -> dict:
+     person_positions = 0
+     projected_positions = 0
+     active_shot_index = 0
++    pixel_shot_number = 1
+     shot_boundaries = {shot["startFrame"]: index for index, shot in enumerate(shot_plans or [])}
+     target_total = args.max_frames if args.max_frames else max(1, source_frame_count - start_frame)
+     print(f"Model {args.model} · tracker {args.tracker} · {width} × {height} · {fps:g} fps · device {args.device or 'auto'} · decode {decode_backend} · stride {frame_stride}")
+@@ -908,7 +951,9 @@ def run(args: argparse.Namespace) -> dict:
+ 
+                 next_shot_index = declared_shot_boundary(shot_boundaries, source_frame_idx, active_shot_index)
+                 shot_boundary = next_shot_index is not None
+-                if hybrid_tracker is None:
++                if pixel_mode and cut_detected:
++                    pixel_shot_number += 1
++                if hybrid_tracker is None and not pixel_mode:
+                     if cut_detected and shot_plans and not shot_boundary:
+                         stop_reason = f"Possible camera cut/view change at frame {source_frame_idx} ({source_frame_idx / fps:.3f} s) has no matching shot-calibration boundary; analysis stopped before this frame."
+                         break
+@@ -916,7 +961,9 @@ def run(args: argparse.Namespace) -> dict:
+                         stop_reason = f"Possible camera cut/view change at frame {source_frame_idx} ({source_frame_idx / fps:.3f} s); old calibration invalidated and this shot stopped."
+                         break
+ 
+-                reset_tracker = bool(shot_boundary or (hybrid_tracker is not None and cut_detected))
++                reset_tracker = bool(shot_boundary or ((hybrid_tracker is not None or pixel_mode) and cut_detected))
++                if reset_tracker:
++                    reset_model_tracker(model)
+                 if shot_boundary:
+                     active_shot_index = next_shot_index
+                 active_shot = shot_plans[active_shot_index] if shot_plans else None
+@@ -931,7 +978,7 @@ def run(args: argparse.Namespace) -> dict:
+                     frame_projector = projector
+                     frame_camera_model = camera_model
+                     frame_calibration_version = calibration.get("version")
+-                    frame_shot_id = None
++                    frame_shot_id = f"shot{pixel_shot_number}" if pixel_mode else None
+                 previous_signature = probe
+ 
+                 raw_detections = _detect_with_tiling_or_roi(
+@@ -987,7 +1034,7 @@ def run(args: argparse.Namespace) -> dict:
+                         continue
+ 
+                     track_id = f"{('P' if is_person else 'B')}{int(raw_track_id):04d}" if raw_track_id is not None else None
+-                    if track_id and shot_plans and len(shot_plans) > 1:
++                    if track_id and ((shot_plans and len(shot_plans) > 1) or pixel_mode):
+                         track_id = f"{frame_shot_id}-{track_id}"
+                     ground_point = [(x1 + x2) / 2, float(y2)] if is_person else None
+                     projection = tcap_project(
+@@ -1423,6 +1470,7 @@ def parse_args() -> argparse.Namespace:
+     parser.add_argument("--tracker", choices=("bytetrack.yaml", "botsort.yaml"), default="bytetrack.yaml", help="ByteTrack baseline or BoT-SORT for ID association on moving-camera footage")
+     parser.add_argument("--calibration", help="JSON with matching imagePoints and pitchPointsMetres; at least four pairs, >4 uses OpenCV RANSAC")
+     parser.add_argument("--allow-calibration-reuse", action="store_true", help="Allow reusing a matching fixed-panorama camera calibration on a longer clip from the same match")
++    parser.add_argument("--no-calibration", action="store_true", help="Headless pixel-space analysis: skip pitch calibration (no metre values), keep tracking across camera cuts by resetting the tracker and numbering shots")
+     parser.add_argument("--shot-calibrations", help="Source-hash-bound JSON schedule with one manual planar calibration and frame range per camera shot")
+     parser.add_argument("--output", help="Output directory; defaults to <video>-touchline beside the input")
+     parser.add_argument("--device", help="Optional device selector: cpu, CUDA index (0), or xpu/GPU for an OpenVINO Intel GPU")
+@@ -1459,6 +1507,8 @@ def parse_args() -> argparse.Namespace:
+         parser.error("--max-frames, --start-frame, --chunk-frames must be nonnegative and --json-frame-limit positive")
+     if args.calibration and args.shot_calibrations:
+         parser.error("Use either --calibration or --shot-calibrations, not both")
++    if args.no_calibration and (args.calibration or args.shot_calibrations):
++        parser.error("--no-calibration cannot be combined with --calibration or --shot-calibrations")
+     return args
+ 
+ 
+diff --git a/outputs/scripts/play_segment.py b/outputs/scripts/play_segment.py
+new file mode 100644
+index 0000000..6b43b19
+--- /dev/null
++++ b/outputs/scripts/play_segment.py
+@@ -0,0 +1,90 @@
++#!/usr/bin/env python3
++"""Find where live play starts in a broadcast video (skips title cards, intros, studio and ads).
++
++A sample counts as "pitch view" when a large share of the frame is grass-green and the picture has
++real texture (a flat title card or black frame does not). Play starts at the first run of consecutive
++pitch-view samples. The result carries the evidence so the UI can show how the start was chosen.
++"""
++from __future__ import annotations
++
++import argparse
++import json
++import sys
++from pathlib import Path
++
++import cv2
++import numpy as np
++
++
++def grass_ratio(frame: np.ndarray) -> float:
++    small = cv2.resize(frame, (160, int(frame.shape[0] * 160 / frame.shape[1])), interpolation=cv2.INTER_AREA)
++    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
++    grass = (hsv[..., 0] >= 30) & (hsv[..., 0] <= 90) & (hsv[..., 1] >= 45) & (hsv[..., 2] >= 40)
++    return float(grass.mean())
++
++
++def texture(frame: np.ndarray) -> float:
++    gray = cv2.cvtColor(cv2.resize(frame, (160, 90), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
++    return float(gray.std())
++
++
++def find_play_start(video: Path, *, sample_every_seconds: float = 4.0, search_limit_seconds: float = 1500.0,
++                    min_run: int = 3, min_grass: float = 0.30, min_texture: float = 18.0) -> dict:
++    capture = cv2.VideoCapture(str(video))
++    if not capture.isOpened():
++        raise ValueError(f"OpenCV could not open video: {video}")
++    try:
++        fps = float(capture.get(cv2.CAP_PROP_FPS)) or 25.0
++        frame_count = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
++        duration = frame_count / fps if frame_count > 0 else search_limit_seconds
++        end = min(duration, search_limit_seconds)
++        samples: list[dict] = []
++        run_start: float | None = None
++        run_length = 0
++        t = 0.0
++        while t < end:
++            capture.set(cv2.CAP_PROP_POS_MSEC, t * 1000.0)
++            ok, frame = capture.read()
++            if not ok or frame is None:
++                break
++            ratio, tex = grass_ratio(frame), texture(frame)
++            is_pitch = ratio >= min_grass and tex >= min_texture
++            samples.append({"t": round(t, 2), "grass": round(ratio, 3), "texture": round(tex, 1), "pitchView": is_pitch})
++            if is_pitch:
++                run_start = t if run_length == 0 else run_start
++                run_length += 1
++                if run_length >= min_run:
++                    start_frame = int(round(run_start * fps))
++                    return {
++                        "startFrame": start_frame, "startSeconds": round(run_start, 2), "fps": fps, "auto": True,
++                        "reason": f"first {min_run} consecutive samples (every {sample_every_seconds:g}s) with grass >= {min_grass:.0%} and texture >= {min_texture:g}, starting at {run_start:.1f}s",
++                        "samples": samples,
++                    }
++            else:
++                run_length, run_start = 0, None
++            t += sample_every_seconds
++        return {
++            "startFrame": 0, "startSeconds": 0.0, "fps": fps, "auto": False,
++            "reason": f"no sustained pitch view found in the first {end:.0f}s; starting at frame 0",
++            "samples": samples,
++        }
++    finally:
++        capture.release()
++
++
++def main() -> int:
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("video", type=Path)
++    parser.add_argument("--every", type=float, default=4.0)
++    parser.add_argument("--limit", type=float, default=1500.0)
++    parser.add_argument("--full", action="store_true", help="print every sample")
++    args = parser.parse_args()
++    result = find_play_start(args.video, sample_every_seconds=args.every, search_limit_seconds=args.limit)
++    if not args.full:
++        result = {**result, "samples": result["samples"][-8:]}
++    print(json.dumps(result, indent=2))
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/outputs/scripts/test_pixel_mode.py b/outputs/scripts/test_pixel_mode.py
+new file mode 100644
+index 0000000..baa2e31
+--- /dev/null
++++ b/outputs/scripts/test_pixel_mode.py
+@@ -0,0 +1,184 @@
++"""Headless pixel-space analysis: runs past camera cuts, never opens a GUI, labels white vs blue kits."""
++import json
++import os
++import tempfile
++import unittest
++from argparse import Namespace
++from pathlib import Path
++from unittest.mock import patch
++
++import cv2
++import numpy as np
++
++import analyze_video
++from analyze_video import cluster_teams, torso_feature
++
++
++class FakeTensor:
++    def __init__(self, array):
++        self.array = np.asarray(array)
++
++    def cpu(self):
++        return self
++
++    def numpy(self):
++        return self.array
++
++    def int(self):
++        return FakeTensor(self.array.astype(int))
++
++    def tolist(self):
++        return self.array.tolist()
++
++
++class FakeBoxes:
++    def __init__(self, xyxy, cls, conf, ids):
++        self.xyxy, self.cls, self.conf, self.id = FakeTensor(xyxy), FakeTensor(cls), FakeTensor(conf), FakeTensor(ids)
++        self._n = len(xyxy)
++
++    def __len__(self):
++        return self._n
++
++
++class FakeTracker:
++    def __init__(self):
++        self.resets = 0
++
++    def reset(self):
++        self.resets += 1
++
++
++class FakeModel:
++    """Returns the same 6 players every frame with stable ids until the tracker is reset."""
++
++    names = {0: "person", 32: "sports ball"}
++
++    def __init__(self):
++        self.predictor = type("P", (), {"trackers": [FakeTracker()], "device": "cpu"})()
++        self.calls = 0
++
++    def track(self, frame, **_kwargs):
++        self.calls += 1
++        boxes = [[20 + 40 * i, 60, 40 + 40 * i, 110] for i in range(6)]
++        result = type("R", (), {})()
++        result.boxes = FakeBoxes(boxes, [0] * 6, [0.9] * 6, list(range(1, 7)))
++        return [result]
++
++
++def write_clip(path: Path, frames: int = 40, cut_at: int = 20, size=(320, 180)) -> None:
++    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 25.0, size)
++    for index in range(frames):
++        frame = np.zeros((size[1], size[0], 3), np.uint8)
++        frame[:] = (40, 120, 40) if index < cut_at else (230, 230, 230)
++        # moving block so consecutive frames are not identical
++        x = 10 + (index % cut_at) * 3
++        frame[60:110, x:x + 20] = (200, 60, 60)
++        writer.write(frame)
++    writer.release()
++
++
++def args_for(video: Path, output: Path, **extra) -> Namespace:
++    base = dict(
++        video=str(video), config=None, model="fake.pt", tracker="bytetrack.yaml", calibration=None, allow_calibration_reuse=False,
++        shot_calibrations=None, no_calibration=True, output=str(output), device="cpu", confidence=0.25, image_size=640, start_frame=0,
++        max_frames=0, chunk_frames=0, resume=False, crop_pitch_roi=False, roi=None, tile_rows=1, tile_cols=1, detect_fps=None,
++        hwaccel="cpu", camera_mode="broadcast", reanchor_interval=30, shot_classifier=True, ball_kalman=False, four_way_teams=False,
++        reid=False, jersey_ocr=False, lineup=None, overlay_style="boxes", no_annotated_video=True, format="ndjson", json_frame_limit=3000,
++    )
++    base.update(extra)
++    return Namespace(**base)
++
++
++class PixelModeRunTests(unittest.TestCase):
++    def run_clip(self, **extra):
++        directory = tempfile.TemporaryDirectory()
++        self.addCleanup(directory.cleanup)
++        root = Path(directory.name)
++        video, weights, output = root / "clip.avi", root / "fake.pt", root / "out"
++        write_clip(video)
++        weights.write_bytes(b"weights")
++        model = FakeModel()
++        with patch.object(analyze_video, "load_yolo_model", return_value=(model, weights)), patch.dict(os.environ, {"TOUCHLINE_NONINTERACTIVE": "1"}):
++            analyze_video.run(args_for(video, output, **extra))
++        records = [json.loads(line) for line in (output / "analysis.ndjson").read_text(encoding="utf-8").splitlines() if line.strip()]
++        frames = [record for record in records if "observations" in record]  # first NDJSON line is the run header
++        return frames, model, output
++
++    def test_analysis_continues_past_camera_cut_and_resets_tracker(self):
++        frames, model, _ = self.run_clip()
++        self.assertEqual(len(frames), 40, "the old fixed mode stopped at the first cut")
++        self.assertGreaterEqual(model.predictor.trackers[0].resets, 1)
++        shots = {frame.get("cameraShotId") for frame in frames}
++        self.assertEqual(shots, {"shot1", "shot2"})
++
++    def test_track_ids_stay_unique_across_shots(self):
++        frames, _, _ = self.run_clip()
++        first = {o["id"] for o in frames[0]["observations"]}
++        last = {o["id"] for o in frames[-1]["observations"]}
++        self.assertEqual(len(first), 6)
++        self.assertEqual(len(last), 6)
++        self.assertTrue(first.isdisjoint(last))
++
++    def test_no_metre_values_without_calibration(self):
++        frames, _, _ = self.run_clip()
++        for observation in frames[5]["observations"]:
++            self.assertIsNone(observation["projection"]["pitchPointMetres"])
++            self.assertEqual(observation["projection"]["status"], "missing-calibration")
++
++    def test_start_frame_and_max_frames_are_honoured(self):
++        frames, _, _ = self.run_clip(start_frame=10, max_frames=12)
++        self.assertEqual(len(frames), 12)
++        self.assertEqual(frames[0]["sourceFrameIndex"], 10)
++
++    def test_no_calibration_never_opens_a_gui(self):
++        with tempfile.TemporaryDirectory() as directory:
++            video = Path(directory) / "clip.avi"
++            write_clip(video)
++            with patch.dict(os.environ, {"TOUCHLINE_NONINTERACTIVE": "1"}):
++                with self.assertRaisesRegex(ValueError, "--no-calibration"):
++                    analyze_video.choose_four_pitch_corners(video)
++
++
++def kit_frame(colour_bgr, size=(60, 120)):
++    frame = np.zeros((size[1] + 40, size[0] + 40, 3), np.uint8)
++    frame[:] = (40, 140, 40)  # grass
++    frame[20:20 + size[1], 20:20 + size[0]] = colour_bgr
++    return frame, [20, 20, 20 + size[0], 20 + size[1]]
++
++
++class TeamColourTests(unittest.TestCase):
++    def feature(self, colour):
++        frame, box = kit_frame(colour)
++        return torso_feature(frame, box)
++
++    def test_white_kit_now_produces_a_feature(self):
++        self.assertIsNotNone(self.feature((235, 235, 235)), "white kits were discarded by the old saturation filter")
++
++    def test_white_and_blue_kits_separate_into_two_teams(self):
++        rng = np.random.default_rng(3)
++        features = {}
++        for index in range(10):
++            noise = rng.integers(-8, 8, 3)
++            features[f"w{index}"] = [self.feature(tuple(int(v) for v in np.clip(np.array((235, 235, 235)) + noise, 0, 255)))] * 3
++            features[f"b{index}"] = [self.feature(tuple(int(v) for v in np.clip(np.array((170, 70, 30)) + noise, 0, 255)))] * 3
++        teams = cluster_teams(features)
++        self.assertEqual(len(teams), 20)
++        white = {teams[f"w{i}"] for i in range(10)}
++        blue = {teams[f"b{i}"] for i in range(10)}
++        self.assertEqual(len(white), 1)
++        self.assertEqual(len(blue), 1)
++        self.assertNotEqual(white, blue)
++
++    def test_outlier_referee_kit_is_left_unlabelled(self):
++        features = {}
++        for index in range(8):
++            features[f"w{index}"] = [self.feature((235, 235, 235))] * 3
++            features[f"b{index}"] = [self.feature((170, 70, 30))] * 3
++        features["ref"] = [self.feature((20, 20, 20))] * 3
++        teams = cluster_teams(features)
++        self.assertNotIn("ref", teams)
++        self.assertEqual(len(teams), 16)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/outputs/scripts/test_play_segment.py b/outputs/scripts/test_play_segment.py
+new file mode 100644
+index 0000000..90081ff
+--- /dev/null
++++ b/outputs/scripts/test_play_segment.py
+@@ -0,0 +1,56 @@
++import tempfile
++import unittest
++from pathlib import Path
++
++import cv2
++import numpy as np
++
++from play_segment import find_play_start
++
++
++def write(path: Path, plan, fps=25.0, size=(320, 180)):
++    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), fps, size)
++    rng = np.random.default_rng(1)
++    for seconds, kind in plan:
++        for _ in range(int(seconds * fps)):
++            frame = np.zeros((size[1], size[0], 3), np.uint8)
++            if kind == "grass":
++                frame[:] = (40, 150, 45)
++                frame += rng.integers(0, 40, frame.shape, dtype=np.uint8)
++                frame[80:100, 100:220] = (230, 230, 230)  # pitch markings so texture is real
++                frame[30:50, 40:60] = (200, 60, 60)
++            elif kind == "title":
++                frame[:] = (30, 30, 30)
++            elif kind == "crowd":
++                frame[:] = rng.integers(0, 255, frame.shape, dtype=np.uint8)
++                frame[..., 1] = frame[..., 1] // 8  # no green
++            writer.write(frame)
++    writer.release()
++
++
++class PlaySegmentTests(unittest.TestCase):
++    def find(self, plan, **kw):
++        with tempfile.TemporaryDirectory() as directory:
++            video = Path(directory) / "clip.avi"
++            write(video, plan)
++            return find_play_start(video, sample_every_seconds=1.0, **kw)
++
++    def test_skips_title_card_and_crowd_and_finds_pitch(self):
++        result = self.find([(6, "title"), (4, "crowd"), (12, "grass")])
++        self.assertTrue(result["auto"])
++        self.assertAlmostEqual(result["startSeconds"], 10.0, delta=1.0)
++        self.assertEqual(result["startFrame"], round(result["startSeconds"] * 25))
++
++    def test_a_single_green_flash_is_not_play(self):
++        result = self.find([(5, "title"), (1.5, "grass"), (5, "title"), (10, "grass")])
++        self.assertGreaterEqual(result["startSeconds"], 11.0)
++
++    def test_falls_back_to_zero_with_reason_when_no_pitch(self):
++        result = self.find([(10, "title")])
++        self.assertFalse(result["auto"])
++        self.assertEqual(result["startFrame"], 0)
++        self.assertIn("no sustained pitch view", result["reason"])
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/outputs/server/start.py b/outputs/server/start.py
+new file mode 100644
+index 0000000..750683e
+--- /dev/null
++++ b/outputs/server/start.py
+@@ -0,0 +1,47 @@
++#!/usr/bin/env python3
++"""One command for the whole app:  npm start   (or: python server/start.py)
++
++  http://localhost:8000   the Touchline page (static files)
++  http://localhost:8001   the analysis job server (Open Clip uploads here)
++"""
++from __future__ import annotations
++
++import sys
++import threading
++import webbrowser
++from functools import partial
++from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT / "server"))
++import touchline_server  # noqa: E402
++
++
++class NoCacheHandler(SimpleHTTPRequestHandler):
++    def end_headers(self):
++        self.send_header("Cache-Control", "no-store")
++        super().end_headers()
++
++    def log_message(self, *_args):
++        pass
++
++
++def main() -> int:
++    static = ThreadingHTTPServer(("127.0.0.1", 8000), partial(NoCacheHandler, directory=str(ROOT)))
++    jobs = touchline_server.make_server("127.0.0.1", 8001, ROOT / "analyses")
++    threading.Thread(target=jobs.serve_forever, daemon=True).start()
++    print("Touchline page  http://localhost:8000")
++    print("Analysis server http://localhost:8001  (jobs in outputs/analyses)")
++    print("Ctrl+C to stop.")
++    if "--open" in sys.argv:
++        webbrowser.open("http://localhost:8000")
++    try:
++        static.serve_forever()
++    except KeyboardInterrupt:
++        pass
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/outputs/server/test_touchline_server.py b/outputs/server/test_touchline_server.py
+new file mode 100644
+index 0000000..4c3951a
+--- /dev/null
++++ b/outputs/server/test_touchline_server.py
+@@ -0,0 +1,182 @@
++import http.client
++import json
++import os
++import sys
++import tempfile
++import textwrap
++import threading
++import time
++import unittest
++from pathlib import Path
++from unittest.mock import patch
++
++import cv2
++import numpy as np
++
++sys.path.insert(0, str(Path(__file__).resolve().parent))
++import touchline_server  # noqa: E402
++
++STUB = textwrap.dedent('''
++    import argparse, json, os, sys, time
++    from pathlib import Path
++    p = argparse.ArgumentParser()
++    p.add_argument("video"); p.add_argument("--output"); p.add_argument("--max-frames", type=int, default=0)
++    p.add_argument("--start-frame", type=int, default=0); p.add_argument("--chunk-frames", type=int, default=0)
++    a, _ = p.parse_known_args()
++    mode = os.environ.get("STUB_MODE", "ok")
++    out = Path(a.output); out.mkdir(parents=True, exist_ok=True)
++    if mode == "crash":
++        print("Analysis failed: model weights not found", file=sys.stderr); sys.exit(3)
++    if mode == "slow":
++        time.sleep(60)
++    n = 0 if mode == "zero" else min(a.max_frames or 30, 30)
++    header = {"recordType": "metadata", "analysis": {"schema": "touchline-video-analysis-1.0", "frameCountProcessed": n, "stoppedAtCameraChange": "cut at 17" if mode == "cut" else None, "source": {"startFrame": a.start_frame}}}
++    lines = [json.dumps(header)] + [json.dumps({"frameIndex": i, "sourceFrameIndex": a.start_frame + i, "observations": []}) for i in range(n)]
++    for i in range(1, n + 1):
++        if i % 10 == 0:
++            (out / "progress.json").write_text(json.dumps({"framesProcessed": i, "targetFrames": a.max_frames, "secondsPerFrame": 0.1, "estimatedRemainingSeconds": 1.0}))
++            time.sleep(0.6)
++    (out / "analysis.ndjson").write_text("\\n".join(lines) + "\\n")
++''')
++
++
++def write_clip(path: Path):
++    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 25.0, (160, 90))
++    rng = np.random.default_rng(2)
++    for second in range(30):
++        for _ in range(25):
++            frame = np.full((90, 160, 3), 30, np.uint8)
++            if second >= 6:
++                frame[:] = (40, 150, 45)
++                frame += rng.integers(0, 40, frame.shape, dtype=np.uint8)
++                frame[40:50, 50:110] = (230, 230, 230)
++            writer.write(frame)
++    writer.release()
++
++
++class ServerTests(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        cls.tmp = tempfile.TemporaryDirectory()
++        root = Path(cls.tmp.name)
++        cls.stub = root / "stub_analyzer.py"
++        cls.stub.write_text(STUB)
++        cls.clip = root / "clip.avi"
++        write_clip(cls.clip)
++        cls.env = patch.dict(os.environ, {"TOUCHLINE_ANALYZER": str(cls.stub)})
++        cls.env.start()
++        cls.server = touchline_server.make_server("127.0.0.1", 0, root / "jobs")
++        cls.port = cls.server.server_address[1]
++        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
++
++    @classmethod
++    def tearDownClass(cls):
++        cls.server.shutdown()
++        cls.server.server_close()
++        cls.env.stop()
++        cls.tmp.cleanup()
++
++    def request(self, method, path, body=None, headers=None):
++        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
++        conn.request(method, path, body=body, headers=headers or {})
++        response = conn.getresponse()
++        data = response.read()
++        conn.close()
++        return response.status, data
++
++    def submit(self, query="startFrame=auto&maxFrames=30", mode="ok"):
++        os.environ["STUB_MODE"] = mode
++        status, data = self.request("POST", f"/api/jobs?filename=clip.avi&{query}", body=self.clip.read_bytes(), headers={"Content-Type": "application/octet-stream"})
++        self.assertEqual(status, 202, data)
++        return json.loads(data)["id"]
++
++    def wait(self, job_id, timeout=60):
++        end = time.time() + timeout
++        while time.time() < end:
++            _, data = self.request("GET", f"/api/jobs/{job_id}")
++            job = json.loads(data)
++            if job["status"] in ("completed", "failed", "cancelled"):
++                return job
++            time.sleep(0.3)
++        self.fail("job did not finish")
++
++    def test_job_completes_with_real_frame_counts_and_auto_start(self):
++        job = self.wait(self.submit())
++        self.assertEqual(job["status"], "completed", job)
++        self.assertEqual(job["framesProcessed"], 30)
++        self.assertTrue(job["autoStart"])
++        self.assertTrue(6.0 <= job["startFrame"] / 25 <= 9.0, job["startFrame"])
++        status, data = self.request("GET", f"/api/jobs/{job['id']}/result")
++        self.assertEqual(status, 200)
++        lines = data.decode().strip().splitlines()
++        self.assertEqual(len(lines), 31)
++        self.assertEqual(json.loads(lines[1])["sourceFrameIndex"], job["startFrame"])
++
++    def test_zero_frame_run_is_failed_not_completed(self):
++        job = self.wait(self.submit(mode="zero"))
++        self.assertEqual(job["status"], "failed")
++        self.assertIn("0 frame records", job["error"])
++
++    def test_crash_is_failed_with_log_tail(self):
++        job = self.wait(self.submit(mode="crash"))
++        self.assertEqual(job["status"], "failed")
++        self.assertEqual(job["returncode"], 3)
++        self.assertIn("model weights not found", job["error"])
++
++    def test_early_stop_at_camera_cut_is_reported_as_a_warning(self):
++        job = self.wait(self.submit(mode="cut"))
++        self.assertEqual(job["status"], "completed")
++        self.assertTrue(any("cut at 17" in w for w in job["warnings"]))
++
++    def test_progress_is_real_while_running(self):
++        job_id = self.submit(query="startFrame=0&maxFrames=30")
++        seen = set()
++        end = time.time() + 30
++        while time.time() < end:
++            _, data = self.request("GET", f"/api/jobs/{job_id}")
++            job = json.loads(data)
++            seen.add(job["framesProcessed"])
++            if job["status"] != "running" and job["status"] != "queued":
++                break
++            time.sleep(0.2)
++        self.assertEqual(job["status"], "completed")
++        self.assertTrue(any(0 < n < 30 for n in seen), f"never saw intermediate progress: {sorted(seen)}")
++
++    def test_result_before_completion_is_conflict(self):
++        job_id = self.submit(mode="slow")
++        status, _ = self.request("GET", f"/api/jobs/{job_id}/result")
++        self.assertEqual(status, 409)
++        self.request("DELETE", f"/api/jobs/{job_id}")
++
++    def test_cancel_removes_job(self):
++        job_id = self.submit(mode="slow")
++        time.sleep(1.0)
++        status, _ = self.request("DELETE", f"/api/jobs/{job_id}")
++        self.assertEqual(status, 200)
++        self.assertEqual(self.request("GET", f"/api/jobs/{job_id}")[0], 404)
++
++    def test_rejects_bad_input_and_foreign_origins(self):
++        self.assertEqual(self.request("POST", "/api/jobs?filename=evil.exe", body=b"x", headers={"Content-Type": "application/octet-stream"})[0], 400)
++        self.assertEqual(self.request("POST", "/api/jobs?filename=a.mp4&maxFrames=abc", body=b"x", headers={"Content-Type": "application/octet-stream"})[0], 400)
++        self.assertEqual(self.request("POST", "/api/jobs?filename=a.mp4", body=b"", headers={"Content-Type": "application/octet-stream"})[0], 400)
++        self.assertEqual(self.request("GET", "/api/health", headers={"Origin": "https://evil.example"})[0], 403)
++        self.assertEqual(self.request("GET", "/api/health", headers={"Host": "evil.example"})[0], 403)
++        self.assertEqual(self.request("POST", "/api/jobs", body=json.dumps({"path": str(self.clip)}), headers={"Content-Type": "application/json"})[0], 403)
++
++    def test_cors_allows_file_origin_and_localhost(self):
++        for origin in ("null", "http://localhost:8000"):
++            conn = http.client.HTTPConnection("127.0.0.1", self.port)
++            conn.request("OPTIONS", "/api/jobs", headers={"Origin": origin})
++            response = conn.getresponse()
++            response.read()
++            self.assertEqual(response.status, 204)
++            self.assertEqual(response.getheader("Access-Control-Allow-Origin"), origin)
++
++    def test_filename_sanitising_blocks_traversal(self):
++        self.assertEqual(touchline_server.safe_filename("..\\..\\Windows\\clip (2).mp4"), "clip (2).mp4")
++        with self.assertRaises(ValueError):
++            touchline_server.safe_filename("notes.txt")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/outputs/server/touchline_server.py b/outputs/server/touchline_server.py
+new file mode 100644
+index 0000000..32d2bb4
+--- /dev/null
++++ b/outputs/server/touchline_server.py
+@@ -0,0 +1,480 @@
++#!/usr/bin/env python3
++"""Touchline local analysis job server. Python standard library only (no pip installs).
++
++Run:  python server/touchline_server.py            (listens on http://127.0.0.1:8001)
++
++POST   /api/jobs?filename=clip.mp4&startFrame=auto&maxFrames=250   body = the raw video bytes
++POST   /api/jobs   (JSON {"path": "...", ...})                     only with --allow-path
++GET    /api/jobs/<id>          status, real frame counts, ETA, error
++GET    /api/jobs/<id>/result   analysis.ndjson (the format the UI imports)
++GET    /api/jobs/<id>/log      tail of the analyzer log
++DELETE /api/jobs/<id>          cancel and remove
++GET    /api/health
++
++A job is "completed" ONLY if the analyzer exited 0 AND wrote at least one frame record.
++Anything else is "failed" with the last lines of the analyzer log in `error`.
++"""
++from __future__ import annotations
++
++import argparse
++import json
++import os
++import queue
++import re
++import shutil
++import signal
++import subprocess
++import sys
++import threading
++import time
++import uuid
++from http import HTTPStatus
++from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
++from pathlib import Path
++from urllib.parse import parse_qs, urlparse
++
++ROOT = Path(__file__).resolve().parents[1]
++SCRIPTS = ROOT / "scripts"
++sys.path.insert(0, str(SCRIPTS))
++
++VIDEO_EXTENSIONS = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".ts"}
++ALLOWED_HOSTS = {"localhost", "127.0.0.1", "[::1]", "::1"}
++ALLOWED_ORIGIN = re.compile(r"^(null|https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?)$")
++PROGRESS_LINE = re.compile(r"Processed frame (\d+)/(\d+|\?)")
++
++
++def analyzer_path() -> Path:
++    return Path(os.environ.get("TOUCHLINE_ANALYZER", SCRIPTS / "analyze_video.py"))
++
++
++def safe_filename(name: str) -> str:
++    base = Path(name.replace("\\", "/")).name
++    base = re.sub(r"[^\w.\- ()]", "_", base).strip(" .") or "video.mp4"
++    if Path(base).suffix.lower() not in VIDEO_EXTENSIONS:
++        raise ValueError(f"Unsupported video extension: {Path(base).suffix or '(none)'}; use one of {sorted(VIDEO_EXTENSIONS)}")
++    return base
++
++
++def tail(path: Path, lines: int = 20) -> str:
++    try:
++        return "\n".join(path.read_text(encoding="utf-8", errors="replace").splitlines()[-lines:])
++    except OSError:
++        return ""
++
++
++def count_frame_records(ndjson: Path) -> tuple[int, dict | None]:
++    """(frame records, header analysis dict). The first line is a metadata record."""
++    if not ndjson.is_file():
++        return 0, None
++    header, frames = None, 0
++    with ndjson.open("r", encoding="utf-8") as handle:
++        for index, line in enumerate(handle):
++            if not line.strip():
++                continue
++            if index == 0:
++                try:
++                    header = json.loads(line).get("analysis")
++                except ValueError:
++                    return 0, None
++            else:
++                frames += 1
++    return frames, header
++
++
++class Job:
++    def __init__(self, job_dir: Path, video: Path, options: dict):
++        self.id = job_dir.name
++        self.dir = job_dir
++        self.video = video
++        self.options = options
++        self.process: subprocess.Popen | None = None
++        self.cancelled = False
++        self.state = {
++            "id": self.id, "status": "queued", "videoName": video.name, "options": options,
++            "createdAt": time.time(), "startedAt": None, "completedAt": None,
++            "startFrame": None, "startReason": None, "autoStart": None, "fps": None,
++            "framesProcessed": 0, "targetFrames": options.get("maxFrames") or None,
++            "progress": 0.0, "secondsPerFrame": None, "etaSeconds": None,
++            "error": None, "warnings": [], "returncode": None, "stoppedAtCameraChange": None,
++        }
++        self.lock = threading.Lock()
++
++    @property
++    def output_dir(self) -> Path:
++        return self.dir / "analysis"
++
++    def update(self, **fields) -> None:
++        with self.lock:
++            self.state.update(fields)
++            try:
++                (self.dir / "job.json").write_text(json.dumps(self.state, indent=2), encoding="utf-8")
++            except OSError:
++                pass  # the job folder was deleted while the job was running
++
++    def snapshot(self) -> dict:
++        with self.lock:
++            return dict(self.state)
++
++
++class JobManager:
++    def __init__(self, jobs_dir: Path, *, allow_path: bool = False):
++        self.jobs_dir = jobs_dir
++        self.allow_path = allow_path
++        self.jobs: dict[str, Job] = {}
++        self.queue: queue.Queue[Job | None] = queue.Queue()
++        self.jobs_dir.mkdir(parents=True, exist_ok=True)
++        self.worker = threading.Thread(target=self._work, name="touchline-worker", daemon=True)
++        self.worker.start()
++
++    def create(self, video: Path, options: dict, job_dir: Path) -> Job:
++        job = Job(job_dir, video, options)
++        self.jobs[job.id] = job
++        job.update()
++        self.queue.put(job)
++        return job
++
++    def new_job_dir(self) -> Path:
++        job_dir = self.jobs_dir / uuid.uuid4().hex[:12]
++        job_dir.mkdir(parents=True)
++        return job_dir
++
++    def _work(self) -> None:
++        while True:
++            job = self.queue.get()
++            if job is None:
++                return
++            if job.cancelled:
++                continue
++            try:
++                self.run_job(job)
++            except Exception as error:  # noqa: BLE001 - a job bug must never kill the worker
++                job.update(status="failed", error=f"Server error while running the job: {error!r}", completedAt=time.time())
++
++    def build_command(self, job: Job, start_frame: int) -> list[str]:
++        o = job.options
++        command = [
++            sys.executable, "-u", str(analyzer_path()), str(job.video),
++            "--output", str(job.output_dir), "--no-calibration", "--camera-mode", o["camera"],
++            "--tracker", o["tracker"], "--model", o["model"], "--confidence", str(o["confidence"]),
++            "--image-size", str(o["imageSize"]), "--start-frame", str(start_frame), "--max-frames", str(o["maxFrames"]),
++            "--chunk-frames", str(o["chunkFrames"]), "--format", "ndjson",
++        ]
++        if o.get("device"):
++            command += ["--device", o["device"]]
++        if o.get("detectFps"):
++            command += ["--detect-fps", str(o["detectFps"])]
++        if not o.get("annotated"):
++            command.append("--no-annotated-video")
++        return command
++
++    def run_job(self, job: Job) -> None:
++        job.update(status="running", startedAt=time.time())
++        options = job.options
++        start_frame = options["startFrame"]
++        if start_frame == "auto":
++            from play_segment import find_play_start  # local import keeps server start fast
++
++            found = find_play_start(job.video)
++            start_frame = int(found["startFrame"])
++            job.update(startFrame=start_frame, startReason=found["reason"], autoStart=bool(found["auto"]), fps=found["fps"])
++        else:
++            job.update(startFrame=int(start_frame), startReason="chosen by the caller", autoStart=False)
++        if job.cancelled:
++            job.update(status="cancelled", completedAt=time.time())
++            return
++        command = self.build_command(job, int(start_frame))
++        log_path = job.dir / "run.log"
++        env = {**os.environ, "TOUCHLINE_NONINTERACTIVE": "1", "PYTHONUNBUFFERED": "1", "PYTHONUTF8": "1"}
++        with log_path.open("w", encoding="utf-8") as log:
++            log.write("$ " + " ".join(command) + "\n")
++            log.flush()
++            job.process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, cwd=str(ROOT), env=env, stdin=subprocess.DEVNULL)
++            if job.cancelled:  # cancel arrived between the check above and Popen
++                job.process.terminate()
++            while job.process.poll() is None:
++                self._poll_progress(job, log_path)
++                time.sleep(0.4)
++        self._poll_progress(job, log_path)
++        returncode = job.process.returncode
++        if job.cancelled:
++            job.update(status="cancelled", returncode=returncode, completedAt=time.time())
++            return
++        frames, header = count_frame_records(job.output_dir / "analysis.ndjson")
++        stopped = (header or {}).get("stoppedAtCameraChange")
++        fields = {"returncode": returncode, "completedAt": time.time(), "framesProcessed": frames, "stoppedAtCameraChange": stopped}
++        if returncode != 0:
++            job.update(status="failed", error=f"Analyzer exited with code {returncode}.\n{tail(log_path)}", **fields)
++        elif frames == 0:
++            job.update(status="failed", error=f"Analyzer exited 0 but wrote 0 frame records.\n{tail(log_path)}", **fields)
++        else:
++            warnings = []
++            target = job.state.get("targetFrames")
++            if stopped:
++                warnings.append(f"Stopped early: {stopped}")
++            elif target and frames < target:
++                warnings.append(f"Video ended after {frames} of {target} requested frames.")
++            job.update(status="completed", progress=100.0, warnings=warnings, error=None, **fields)
++
++    def _poll_progress(self, job: Job, log_path: Path) -> None:
++        processed, target, spf, eta = None, job.state.get("targetFrames"), None, None
++        progress = job.output_dir / "progress.json"
++        if progress.is_file():
++            try:
++                data = json.loads(progress.read_text(encoding="utf-8"))
++                processed, target = int(data["framesProcessed"]), int(data.get("targetFrames") or target or 0) or target
++                spf, eta = data.get("secondsPerFrame"), data.get("estimatedRemainingSeconds")
++            except (OSError, ValueError, KeyError):
++                pass
++        if processed is None:
++            matches = PROGRESS_LINE.findall(tail(log_path, 5))
++            if matches:
++                processed = int(matches[-1][0])
++        if processed is not None:
++            percent = round(min(99.0, 100.0 * processed / target), 1) if target else 0.0
++            job.update(framesProcessed=processed, targetFrames=target, progress=percent, secondsPerFrame=spf, etaSeconds=eta)
++
++    def cancel(self, job: Job) -> None:
++        job.cancelled = True
++        if job.process and job.process.poll() is None:
++            try:
++                job.process.terminate()
++                job.process.wait(timeout=10)
++            except (OSError, subprocess.TimeoutExpired):
++                job.process.kill()
++
++    def delete(self, job: Job) -> None:
++        self.cancel(job)
++        self.jobs.pop(job.id, None)
++        shutil.rmtree(job.dir, ignore_errors=True)
++
++
++def int_param(params: dict, key: str, default: int, low: int, high: int) -> int:
++    try:
++        value = int(params.get(key, [default])[0])
++    except ValueError as error:
++        raise ValueError(f"{key} must be an integer") from error
++    if not low <= value <= high:
++        raise ValueError(f"{key} must be between {low} and {high}")
++    return value
++
++
++def float_param(params: dict, key: str, default: float, low: float, high: float) -> float:
++    try:
++        value = float(params.get(key, [default])[0])
++    except ValueError as error:
++        raise ValueError(f"{key} must be a number") from error
++    if not low <= value <= high:
++        raise ValueError(f"{key} must be between {low} and {high}")
++    return value
++
++
++def parse_options(params: dict) -> dict:
++    start = params.get("startFrame", ["auto"])[0]
++    if start != "auto":
++        start = int_param(params, "startFrame", 0, 0, 10_000_000)
++    tracker = params.get("tracker", ["bytetrack.yaml"])[0]
++    if tracker not in ("bytetrack.yaml", "botsort.yaml"):
++        raise ValueError("tracker must be bytetrack.yaml or botsort.yaml")
++    camera = params.get("camera", ["broadcast"])[0]
++    if camera not in ("fixed", "broadcast"):
++        raise ValueError("camera must be fixed or broadcast")
++    model = params.get("model", ["yolo26s.pt"])[0]
++    if not re.fullmatch(r"[\w.\-/\\: ]{1,200}", model):
++        raise ValueError("model contains unsupported characters")
++    device = params.get("device", [""])[0]
++    if device and not re.fullmatch(r"[\w.:,]{1,24}", device):
++        raise ValueError("device contains unsupported characters")
++    detect_fps = float_param(params, "detectFps", 0, 0, 60)
++    return {
++        "startFrame": start, "maxFrames": int_param(params, "maxFrames", 250, 1, 500_000),
++        "tracker": tracker, "camera": camera, "model": model, "device": device or None,
++        "confidence": float_param(params, "confidence", 0.2, 0.01, 0.99), "imageSize": int_param(params, "imageSize", 1280, 320, 4096),
++        "chunkFrames": int_param(params, "chunkFrames", 25, 1, 5000), "detectFps": detect_fps or None,
++        "annotated": params.get("annotated", ["0"])[0] in ("1", "true", "yes"),
++    }
++
++
++class Handler(BaseHTTPRequestHandler):
++    server_version = "TouchlineJobServer/1.0"
++    manager: JobManager
++
++    def log_message(self, fmt, *args):  # quiet
++        if os.environ.get("TOUCHLINE_SERVER_VERBOSE"):
++            super().log_message(fmt, *args)
++
++    # ---- helpers
++    def _host_ok(self) -> bool:
++        host = self.headers.get("Host") or ""
++        name = host[: host.index("]") + 1] if host.startswith("[") else host.rsplit(":", 1)[0]
++        return name in ALLOWED_HOSTS
++
++    def _origin(self) -> str | None:
++        origin = self.headers.get("Origin")
++        return origin if origin and ALLOWED_ORIGIN.match(origin) else None
++
++    def _cors(self) -> None:
++        origin = self._origin()
++        if origin:
++            self.send_header("Access-Control-Allow-Origin", origin)
++            self.send_header("Vary", "Origin")
++            self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
++            self.send_header("Access-Control-Allow-Headers", "Content-Type")
++
++    def _json(self, status: int, payload: dict | list) -> None:
++        body = json.dumps(payload).encode("utf-8")
++        self.send_response(status)
++        self.send_header("Content-Type", "application/json")
++        self.send_header("Content-Length", str(len(body)))
++        self._cors()
++        self.end_headers()
++        self.wfile.write(body)
++
++    def _guard(self) -> bool:
++        if not self._host_ok():
++            self._json(HTTPStatus.FORBIDDEN, {"error": "Host header not allowed (DNS-rebinding protection)."})
++            return False
++        if self.headers.get("Origin") and not self._origin():
++            self._json(HTTPStatus.FORBIDDEN, {"error": "Origin not allowed."})
++            return False
++        return True
++
++    def _job(self, job_id: str) -> Job | None:
++        job = self.manager.jobs.get(job_id)
++        if job is None:
++            self._json(HTTPStatus.NOT_FOUND, {"error": f"No job {job_id}"})
++        return job
++
++    # ---- verbs
++    def do_OPTIONS(self):  # noqa: N802
++        if not self._guard():
++            return
++        self.send_response(HTTPStatus.NO_CONTENT)
++        self._cors()
++        self.end_headers()
++
++    def do_GET(self):  # noqa: N802
++        if not self._guard():
++            return
++        parts = [p for p in urlparse(self.path).path.split("/") if p]
++        if parts == ["api", "health"]:
++            return self._json(HTTPStatus.OK, {"ok": True, "analyzer": str(analyzer_path()), "analyzerExists": analyzer_path().is_file(), "jobsDir": str(self.manager.jobs_dir), "allowPath": self.manager.allow_path})
++        if parts == ["api", "jobs"]:
++            return self._json(HTTPStatus.OK, [j.snapshot() for j in self.manager.jobs.values()])
++        if len(parts) >= 3 and parts[:2] == ["api", "jobs"]:
++            job = self._job(parts[2])
++            if job is None:
++                return
++            if len(parts) == 3:
++                return self._json(HTTPStatus.OK, job.snapshot())
++            if parts[3] == "log":
++                body = tail(job.dir / "run.log", 200).encode("utf-8")
++                self.send_response(HTTPStatus.OK)
++                self.send_header("Content-Type", "text/plain; charset=utf-8")
++                self.send_header("Content-Length", str(len(body)))
++                self._cors()
++                self.end_headers()
++                return self.wfile.write(body)
++            if parts[3] == "result":
++                result = job.output_dir / "analysis.ndjson"
++                if job.snapshot()["status"] != "completed" or not result.is_file():
++                    return self._json(HTTPStatus.CONFLICT, {"error": f"Job is {job.snapshot()['status']}; no result to download.", "job": job.snapshot()})
++                self.send_response(HTTPStatus.OK)
++                self.send_header("Content-Type", "application/x-ndjson")
++                self.send_header("Content-Length", str(result.stat().st_size))
++                self._cors()
++                self.end_headers()
++                with result.open("rb") as handle:
++                    shutil.copyfileobj(handle, self.wfile, length=1024 * 1024)
++                return
++        self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
++
++    def do_DELETE(self):  # noqa: N802
++        if not self._guard():
++            return
++        parts = [p for p in urlparse(self.path).path.split("/") if p]
++        if len(parts) == 3 and parts[:2] == ["api", "jobs"]:
++            job = self._job(parts[2])
++            if job is not None:
++                self.manager.delete(job)
++                self._json(HTTPStatus.OK, {"deleted": parts[2]})
++            return
++        self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
++
++    def do_POST(self):  # noqa: N802
++        if not self._guard():
++            return
++        url = urlparse(self.path)
++        if [p for p in url.path.split("/") if p] != ["api", "jobs"]:
++            return self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
++        params = parse_qs(url.query)
++        content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip()
++        length = int(self.headers.get("Content-Length") or 0)
++        job_dir = None
++        try:
++            if content_type == "application/json":
++                if not self.manager.allow_path:
++                    raise PermissionError("Path mode is disabled; start the server with --allow-path or upload the video bytes.")
++                body = json.loads(self.rfile.read(min(length, 1_000_000)) or b"{}")
++                for key, value in body.items():
++                    if key != "path":
++                        params.setdefault(key, [str(value)])
++                video = Path(str(body.get("path", ""))).expanduser()
++                if not video.is_file() or video.suffix.lower() not in VIDEO_EXTENSIONS:
++                    raise ValueError(f"path is not a readable video file: {video}")
++                options = parse_options(params)
++                job_dir = self.manager.new_job_dir()
++            else:
++                if length <= 0:
++                    raise ValueError("Empty body. POST the raw video bytes with Content-Length.")
++                filename = safe_filename(params.get("filename", ["video.mp4"])[0])
++                options = parse_options(params)
++                job_dir = self.manager.new_job_dir()
++                video = job_dir / "input" / filename
++                video.parent.mkdir()
++                remaining = length
++                with video.open("wb") as destination:
++                    while remaining > 0:
++                        chunk = self.rfile.read(min(1024 * 1024, remaining))
++                        if not chunk:
++                            raise ValueError("Upload ended early (client disconnected).")
++                        destination.write(chunk)
++                        remaining -= len(chunk)
++            job = self.manager.create(video, options, job_dir)
++        except PermissionError as error:
++            return self._json(HTTPStatus.FORBIDDEN, {"error": str(error)})
++        except (ValueError, OSError) as error:
++            if job_dir is not None:
++                shutil.rmtree(job_dir, ignore_errors=True)
++            return self._json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
++        self._json(HTTPStatus.ACCEPTED, job.snapshot())
++
++
++def make_server(host: str, port: int, jobs_dir: Path, *, allow_path: bool = False) -> ThreadingHTTPServer:
++    manager = JobManager(jobs_dir, allow_path=allow_path)
++    handler = type("BoundHandler", (Handler,), {"manager": manager})
++    server = ThreadingHTTPServer((host, port), handler)
++    server.manager = manager  # type: ignore[attr-defined]
++    return server
++
++
++def main() -> int:
++    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
++    parser.add_argument("--host", default="127.0.0.1")
++    parser.add_argument("--port", type=int, default=8001)
++    parser.add_argument("--jobs-dir", type=Path, default=ROOT / "analyses")
++    parser.add_argument("--allow-path", action="store_true", help="accept JSON {path} requests for videos already on this machine")
++    args = parser.parse_args()
++    server = make_server(args.host, args.port, args.jobs_dir, allow_path=args.allow_path)
++    print(f"Touchline job server on http://{args.host}:{args.port}  analyzer={analyzer_path()}  jobs={args.jobs_dir}", flush=True)
++    signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=server.shutdown).start())
++    try:
++        server.serve_forever()
++    except KeyboardInterrupt:
++        pass
++    finally:
++        server.server_close()
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/outputs/test/analysis-time.test.js b/outputs/test/analysis-time.test.js
+new file mode 100644
+index 0000000..ece7a3e
+--- /dev/null
++++ b/outputs/test/analysis-time.test.js
+@@ -0,0 +1,42 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { analysisFrameForTime, videoTimeForAnalysisFrame } from '../analysis-time.js';
++
++const base = { fps: 25, startFrame: 10500, frameCountProcessed: 250 };
++
++test('video time inside the analysed range maps with the start offset', () => {
++  assert.equal(analysisFrameForTime({ ...base, currentTime: 420 }), 0);        // 7:00 = frame 10500
++  assert.equal(analysisFrameForTime({ ...base, currentTime: 425 }), 125);      // 5 s later
++  assert.equal(analysisFrameForTime({ ...base, currentTime: 429.96 }), 249);   // last analysed frame
++});
++
++test('before the analysed range there is no frame (old code mapped 00:05 to frame 125)', () => {
++  assert.equal(analysisFrameForTime({ ...base, currentTime: 5 }), -1);
++  assert.equal(analysisFrameForTime({ ...base, currentTime: 0 }), -1);
++  assert.equal(analysisFrameForTime({ ...base, currentTime: 419.9 }), -1);
++});
++
++test('after the analysed range there is no frame (old code stuck on the last frame)', () => {
++  assert.equal(analysisFrameForTime({ ...base, currentTime: 430 }), -1);
++  assert.equal(analysisFrameForTime({ ...base, currentTime: 700 }), -1);
++});
++
++test('analysis starting at frame 0 behaves like before', () => {
++  const zero = { fps: 25, startFrame: 0, frameCountProcessed: 100 };
++  assert.equal(analysisFrameForTime({ ...zero, currentTime: 0 }), 0);
++  assert.equal(analysisFrameForTime({ ...zero, currentTime: 3.96 }), 99);
++  assert.equal(analysisFrameForTime({ ...zero, currentTime: 4 }), -1);
++});
++
++test('invalid inputs never produce a frame', () => {
++  assert.equal(analysisFrameForTime({ ...base, currentTime: NaN }), -1);
++  assert.equal(analysisFrameForTime({ ...base, fps: 0, currentTime: 420 }), -1);
++  assert.equal(analysisFrameForTime({ ...base, frameCountProcessed: 0, currentTime: 420 }), -1);
++});
++
++test('seeking to an analysis frame goes to the right video time and clamps to the range', () => {
++  assert.equal(videoTimeForAnalysisFrame({ ...base, frameIndex: 0 }), 420);
++  assert.equal(videoTimeForAnalysisFrame({ ...base, frameIndex: 125 }), 425);
++  assert.equal(videoTimeForAnalysisFrame({ ...base, frameIndex: 9999 }), (10500 + 249) / 25);
++  assert.equal(videoTimeForAnalysisFrame({ ...base, frameIndex: -4 }), 420);
++});

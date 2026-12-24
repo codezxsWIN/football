@@ -1,0 +1,20 @@
+{
+  "id": "6fbdc977",
+  "status": "running",
+  "video_path": "C:/Users/aksha/clip_play.mp4",
+  "video_hash": "1dde9d1fc932bdef",
+  "started_at": "2026-12-23T18:48:21.705278",
+  "completed_at": null,
+  "progress": 0.0,
+  "current_frame": 0,
+  "total_frames": 0,
+  "fps": 0.0,
+  "output_dir": null,
+  "error": null,
+  "config": {
+    "confidence": 0.1,
+    "image_size": 960,
+    "max_frames": 10,
+    "calibration": "C:/Users/aksha/football/outputs/test_calibration.json"
+  }
+}

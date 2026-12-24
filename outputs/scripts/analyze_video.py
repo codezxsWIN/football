@@ -319,6 +319,11 @@ def declared_shot_boundary(boundaries: dict[int, int], frame_index: int, active_
 
 
 def choose_four_pitch_corners(video: Path) -> tuple[np.ndarray, dict]:
+    if os.environ.get("TOUCHLINE_NONINTERACTIVE") == "1":
+        raise ValueError(
+            "No calibration was supplied and interactive calibration is disabled (TOUCHLINE_NONINTERACTIVE=1). "
+            "Pass --calibration, --shot-calibrations, or --no-calibration (pixel-space analysis without metre values)."
+        )
     capture = cv2.VideoCapture(str(video))
     ok, frame = capture.read()
     capture.release()
@@ -456,48 +461,63 @@ def tcap_project(projector, point: list[float], frame_size: tuple[int, int], cal
 
 
 def torso_feature(frame: np.ndarray, box: list[int]) -> list[float] | None:
+    """Kit-colour feature in Lab space from the torso, with grass removed.
+
+    The previous feature discarded every low-saturation pixel, which threw away white kits
+    entirely (a white-shirt team produced no feature and never got a team label). Lab keeps
+    white, black, and saturated kits on one comparable scale; only grass-green pixels are masked.
+    """
     x1, y1, x2, y2 = box
     width, height = x2 - x1, y2 - y1
     left, right = max(0, x1 + round(width * 0.2)), min(frame.shape[1], x2 - round(width * 0.2))
-    top, bottom = max(0, y1 + round(height * 0.2)), min(frame.shape[0], y1 + round(height * 0.6))
-    if right - left < 4 or bottom - top < 4:
+    top, bottom = max(0, y1 + round(height * 0.18)), min(frame.shape[0], y1 + round(height * 0.55))
+    if right - left < 3 or bottom - top < 3:
         return None
-    crop = frame[top:bottom, left:right]
+    crop = np.ascontiguousarray(frame[top:bottom, left:right])
     hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV).reshape(-1, 3)
-    valid = hsv[(hsv[:, 1] >= 35) & (hsv[:, 2] >= 35)]
-    if len(valid) < 8:
+    # OpenCV hue is 0-179; grass is roughly 30-90 with real saturation
+    grass = (hsv[:, 0] >= 30) & (hsv[:, 0] <= 90) & (hsv[:, 1] >= 45) & (hsv[:, 2] >= 30)
+    lab = cv2.cvtColor(crop, cv2.COLOR_BGR2LAB).reshape(-1, 3).astype(np.float64)
+    kit = lab[~grass]
+    if len(kit) < 8:
         return None
-    hue = float(np.median(valid[:, 0])) * (2 * math.pi / 180)
-    saturation = float(np.median(valid[:, 1])) / 255
-    value = float(np.median(valid[:, 2])) / 255
-    return [saturation * math.cos(hue), saturation * math.sin(hue), value * 0.35]
+    lightness = float(np.median(kit[:, 0])) / 255.0
+    a_channel = (float(np.median(kit[:, 1])) - 128.0) / 128.0
+    b_channel = (float(np.median(kit[:, 2])) - 128.0) / 128.0
+    # Lightness is weighted so white vs dark kits separate, chroma separates blue vs red vs yellow
+    return [lightness, a_channel * 1.4, b_channel * 1.4]
 
 
 def cluster_teams(track_features: dict[str, list[list[float]]]) -> dict[str, str]:
-    usable = [(track_id, np.median(np.asarray(features), axis=0)) for track_id, features in track_features.items() if len(features) >= 3]
+    """Split tracks into two teams with k-means; far outliers (referee, goalkeeper) stay unlabelled."""
+    usable = [(track_id, np.median(np.asarray(features), axis=0)) for track_id, features in track_features.items() if len(features) >= 2]
     if len(usable) < 4:
         return {}
     values = np.asarray([feature for _, feature in usable], dtype=np.float64)
-    first = 0
+    first = int(np.argmax(np.linalg.norm(values - np.median(values, axis=0), axis=1)))
     second = int(np.argmax(np.linalg.norm(values - values[first], axis=1)))
     centroids = np.asarray([values[first], values[second]])
-    if np.linalg.norm(centroids[0] - centroids[1]) < 0.18:
+    if np.linalg.norm(centroids[0] - centroids[1]) < 0.12:
         return {}
     labels = np.zeros(len(values), dtype=int)
-    for _ in range(40):
+    for _ in range(60):
         distances = np.linalg.norm(values[:, None, :] - centroids[None, :, :], axis=2)
         new_labels = np.argmin(distances, axis=1)
         updated = np.asarray([values[new_labels == group].mean(axis=0) if np.any(new_labels == group) else centroids[group] for group in (0, 1)])
         if np.array_equal(labels, new_labels) and np.allclose(updated, centroids):
+            labels = new_labels
             break
         labels, centroids = new_labels, updated
     if np.any(np.bincount(labels, minlength=2) < 2):
         return {}
+    # Outlier gate adapts to cluster spread so a tight cluster still rejects referees
+    spreads = [float(np.linalg.norm(values[labels == g] - centroids[g], axis=1).std()) for g in (0, 1)]
+    gate = max(0.18, 3.0 * max(spreads))
     first_seen_cluster = int(labels[0])
     mapping = {first_seen_cluster: "team-a", 1 - first_seen_cluster: "team-b"}
     result = {}
     for (track_id, feature), label in zip(usable, labels):
-        if np.linalg.norm(feature - centroids[label]) <= 0.42:
+        if np.linalg.norm(feature - centroids[label]) <= gate:
             result[track_id] = mapping[int(label)]
     return result
 
@@ -553,6 +573,23 @@ def load_yolo_model(model_argument: str, device: str | None = None) -> tuple[obj
     if not weight_path.is_file():
         raise FileNotFoundError(f"Ultralytics did not create the expected model file at {weight_path}.")
     return model, weight_path
+
+
+def reset_model_tracker(model: object) -> None:
+    """Reset Ultralytics trackers explicitly. model.track(persist=False) is ignored once trackers
+    are registered on some versions, so tracker state silently carried across camera cuts."""
+    predictor = getattr(model, "predictor", None)
+    for tracker in list(getattr(predictor, "trackers", None) or []):
+        try:
+            tracker.reset()
+        except Exception:  # noqa: BLE001 - a failed reset must not abort the run
+            pass
+    standalone = getattr(model, "_tracker", None)
+    if standalone is not None and hasattr(standalone, "reset"):
+        try:
+            standalone.reset()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def _detect_with_tiling_or_roi(
@@ -719,7 +756,12 @@ def run(args: argparse.Namespace) -> dict:
 
     source_sha256 = sha256_file(video)
     shot_plans = None
-    if args.shot_calibrations:
+    pixel_mode = bool(getattr(args, "no_calibration", False))
+    if pixel_mode:
+        # Headless pixel-space analysis: detection, tracking and teams run; no metre values are produced.
+        matrix = None
+        calibration = {"cameraModel": "uncalibrated-pixel-space", "version": None, "pitchOrigin": "top-left", "note": "No pitch calibration; projection status is missing-calibration for every observation."}
+    elif args.shot_calibrations:
         shot_plans, calibration = load_shot_calibrations(Path(args.shot_calibrations).resolve(), source_sha256, source_frame_count, fps, (width, height))
         matrix = None
     elif args.calibration:
@@ -842,6 +884,7 @@ def run(args: argparse.Namespace) -> dict:
     person_positions = 0
     projected_positions = 0
     active_shot_index = 0
+    pixel_shot_number = 1
     shot_boundaries = {shot["startFrame"]: index for index, shot in enumerate(shot_plans or [])}
     target_total = args.max_frames if args.max_frames else max(1, source_frame_count - start_frame)
     print(f"Model {args.model} · tracker {args.tracker} · {width} × {height} · {fps:g} fps · device {args.device or 'auto'} · decode {decode_backend} · stride {frame_stride}")
@@ -908,7 +951,9 @@ def run(args: argparse.Namespace) -> dict:
 
                 next_shot_index = declared_shot_boundary(shot_boundaries, source_frame_idx, active_shot_index)
                 shot_boundary = next_shot_index is not None
-                if hybrid_tracker is None:
+                if pixel_mode and cut_detected:
+                    pixel_shot_number += 1
+                if hybrid_tracker is None and not pixel_mode:
                     if cut_detected and shot_plans and not shot_boundary:
                         stop_reason = f"Possible camera cut/view change at frame {source_frame_idx} ({source_frame_idx / fps:.3f} s) has no matching shot-calibration boundary; analysis stopped before this frame."
                         break
@@ -916,7 +961,9 @@ def run(args: argparse.Namespace) -> dict:
                         stop_reason = f"Possible camera cut/view change at frame {source_frame_idx} ({source_frame_idx / fps:.3f} s); old calibration invalidated and this shot stopped."
                         break
 
-                reset_tracker = bool(shot_boundary or (hybrid_tracker is not None and cut_detected))
+                reset_tracker = bool(shot_boundary or ((hybrid_tracker is not None or pixel_mode) and cut_detected))
+                if reset_tracker:
+                    reset_model_tracker(model)
                 if shot_boundary:
                     active_shot_index = next_shot_index
                 active_shot = shot_plans[active_shot_index] if shot_plans else None
@@ -931,7 +978,7 @@ def run(args: argparse.Namespace) -> dict:
                     frame_projector = projector
                     frame_camera_model = camera_model
                     frame_calibration_version = calibration.get("version")
-                    frame_shot_id = None
+                    frame_shot_id = f"shot{pixel_shot_number}" if pixel_mode else None
                 previous_signature = probe
 
                 raw_detections = _detect_with_tiling_or_roi(
@@ -987,7 +1034,7 @@ def run(args: argparse.Namespace) -> dict:
                         continue
 
                     track_id = f"{('P' if is_person else 'B')}{int(raw_track_id):04d}" if raw_track_id is not None else None
-                    if track_id and shot_plans and len(shot_plans) > 1:
+                    if track_id and ((shot_plans and len(shot_plans) > 1) or pixel_mode):
                         track_id = f"{frame_shot_id}-{track_id}"
                     ground_point = [(x1 + x2) / 2, float(y2)] if is_person else None
                     projection = tcap_project(
@@ -1423,6 +1470,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--tracker", choices=("bytetrack.yaml", "botsort.yaml"), default="bytetrack.yaml", help="ByteTrack baseline or BoT-SORT for ID association on moving-camera footage")
     parser.add_argument("--calibration", help="JSON with matching imagePoints and pitchPointsMetres; at least four pairs, >4 uses OpenCV RANSAC")
     parser.add_argument("--allow-calibration-reuse", action="store_true", help="Allow reusing a matching fixed-panorama camera calibration on a longer clip from the same match")
+    parser.add_argument("--no-calibration", action="store_true", help="Headless pixel-space analysis: skip pitch calibration (no metre values), keep tracking across camera cuts by resetting the tracker and numbering shots")
     parser.add_argument("--shot-calibrations", help="Source-hash-bound JSON schedule with one manual planar calibration and frame range per camera shot")
     parser.add_argument("--output", help="Output directory; defaults to <video>-touchline beside the input")
     parser.add_argument("--device", help="Optional device selector: cpu, CUDA index (0), or xpu/GPU for an OpenVINO Intel GPU")
@@ -1459,6 +1507,8 @@ def parse_args() -> argparse.Namespace:
         parser.error("--max-frames, --start-frame, --chunk-frames must be nonnegative and --json-frame-limit positive")
     if args.calibration and args.shot_calibrations:
         parser.error("Use either --calibration or --shot-calibrations, not both")
+    if args.no_calibration and (args.calibration or args.shot_calibrations):
+        parser.error("--no-calibration cannot be combined with --calibration or --shot-calibrations")
     return args
 
 

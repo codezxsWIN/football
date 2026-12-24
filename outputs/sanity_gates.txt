@@ -1,0 +1,9 @@
+Sanity Gate Results
+===================
+Frames processed: 20 (of 154942)
+Observations: 80 (4.0 per frame avg)
+Unique track IDs: 4
+Team A: 1, Team B: 3 (both present: True)
+Detections per frame: min=4, max=4, median=4.0
+Inference: 10.023s total, 0.501s per frame
+Ball detection: unavailable without ground-contact/height estimate

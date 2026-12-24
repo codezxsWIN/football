@@ -622,11 +622,13 @@ input[type="file"]{display:none}
             <div class="pop-kicker">Local Clip Calibration</div>
             <div class="pop-grid">
               <button id="loadDetector" class="btn btn-sm" type="button" disabled>Load COCO-SSD</button>
+              <button id="analyzeVideo" class="btn btn-sm btn-accent" type="button" disabled>Analyze Video</button>
               <button id="calibrateVideo" class="btn btn-sm" type="button" disabled>4-Corner Cal</button>
               <button id="invalidateCalibration" class="btn btn-sm" type="button" disabled>Reset Cal</button>
               <button id="clearVideo" class="btn btn-sm" type="button" disabled>Clear Stage</button>
             </div>
             <div id="calibrationText" class="pop-note">Fixed spherical calibration · SHA-256 verified</div>
+            <div id="analysisProgress" class="pop-note" style="display:none"></div>
           </div>
         </div>
       </div>
@@ -665,12 +667,12 @@ input[type="file"]{display:none}
         </div>
         <div class="metric-hero-row">
           <div class="hero-stat">
-            <span class="hero-val" id="leftLineHeight">54.4</span>
+            <span class="hero-val" id="leftLineHeight">—</span>
             <span class="hero-unit">m</span>
           </div>
           <div class="sub-stack">
-            <div class="sub-item"><span class="sub-bar cyan"></span><div><strong id="leftBackWidth">40.1 m</strong><span>Back Width</span></div></div>
-            <div class="sub-item"><span class="sub-bar"></span><div><strong id="leftProjected">14</strong><span>In-Pitch</span></div></div>
+            <div class="sub-item"><span class="sub-bar cyan"></span><div><strong id="leftBackWidth">—</strong><span>Back Width</span></div></div>
+            <div class="sub-item"><span class="sub-bar"></span><div><strong id="leftProjected">0</strong><span>In-Pitch</span></div></div>
           </div>
         </div>
         <div class="seg-meter-wrap">
@@ -688,7 +690,7 @@ input[type="file"]{display:none}
             </div>
             <span class="card-title">Player Velocity</span>
           </div>
-          <span class="badge" id="gaugeTrackBadge">P0002</span>
+          <span class="badge" id="gaugeTrackBadge">—</span>
         </div>
         <div class="gauge-body">
           <div class="radial-wrap">
@@ -697,13 +699,13 @@ input[type="file"]{display:none}
               <path class="radial-arc" id="speedGaugeArc" d="M 24 94 A 46 46 0 1 1 96 94" stroke-dasharray="216" stroke-dashoffset="120"/>
             </svg>
             <div class="radial-center">
-              <span class="radial-num" id="gaugeSpeedVal">15.9</span>
+              <span class="radial-num" id="gaugeSpeedVal">—</span>
               <span class="radial-sub">KM/H</span>
             </div>
           </div>
           <div class="sub-stack">
-            <div class="sub-item"><span class="sub-bar amber"></span><div><strong id="gaugeNearest">8.2 m</strong><span>Nearest</span></div></div>
-            <div class="sub-item"><span class="sub-bar cyan"></span><div><strong id="gaugePeak">21.4</strong><span>Clip Peak</span></div></div>
+            <div class="sub-item"><span class="sub-bar amber"></span><div><strong id="gaugeNearest">—</strong><span>Nearest</span></div></div>
+            <div class="sub-item"><span class="sub-bar cyan"></span><div><strong id="gaugePeak">—</strong><span>Clip Peak</span></div></div>
             <div class="sub-item"><span class="sub-bar red"></span><div><strong id="gaugeBall">—</strong><span>Ball km/h</span></div></div>
           </div>
         </div>
@@ -718,12 +720,12 @@ input[type="file"]{display:none}
             </div>
             <span class="card-title">Key Moments</span>
           </div>
-          <span class="badge" id="frameCounterBadge">F04 / 19</span>
+          <span class="badge" id="frameCounterBadge">CLIP</span>
         </div>
         <div class="event-feed" id="eventFeedList"></div>
         <div class="guard-footer">
-          <span id="guardStatusText">GSR 14/22 ≤5m</span>
-          <span style="color:var(--emerald)" id="guardMedianText">2.14 m med</span>
+          <span id="guardStatusText">GSR n/a</span>
+          <span style="color:var(--emerald)" id="guardMedianText">—</span>
         </div>
       </section>
     </aside>
@@ -732,10 +734,10 @@ input[type="file"]{display:none}
     <main class="center-col">
       <!-- Compact KPI bar shown only on narrower desktop (<1320px like 1130x1000) -->
       <div class="compact-kpi-bar" aria-label="Compact telemetry summary">
-        <div class="compact-kpi"><span>Line Height</span><strong id="cLineHeight">54.4 m</strong></div>
-        <div class="compact-kpi"><span id="cSpeedLbl">P0002 Speed</span><strong id="cSpeedVal">15.9 km/h</strong></div>
-        <div class="compact-kpi"><span>Back Width</span><strong id="cBackWidth">40.1 m</strong></div>
-        <div class="compact-kpi"><span>GSR ≤5m</span><strong id="cGsrVal">14/22</strong></div>
+        <div class="compact-kpi"><span>Line Height</span><strong id="cLineHeight">—</strong></div>
+        <div class="compact-kpi"><span id="cSpeedLbl">Player Speed</span><strong id="cSpeedVal">—</strong></div>
+        <div class="compact-kpi"><span>Back Width</span><strong id="cBackWidth">—</strong></div>
+        <div class="compact-kpi"><span>GSR ≤5m</span><strong id="cGsrVal">—</strong></div>
       </div>
 
       <!-- Video Player Pro Stage -->
@@ -748,15 +750,15 @@ input[type="file"]{display:none}
           <div class="hud-strip">
             <div class="hud-cell">
               <span class="hud-lbl">Line Height</span>
-              <span class="hud-num" id="hudLineHeight">54.4<span>m</span></span>
+              <span class="hud-num" id="hudLineHeight">—<span>m</span></span>
             </div>
             <div class="hud-cell">
-              <span class="hud-lbl" id="hudPlayerLabel">P0002 Speed</span>
-              <span class="hud-num" id="hudPlayerSpeed">15.9<span>km/h</span></span>
+              <span class="hud-lbl" id="hudPlayerLabel">Player Speed</span>
+              <span class="hud-num" id="hudPlayerSpeed">—<span>km/h</span></span>
             </div>
             <div class="hud-cell">
               <span class="hud-lbl">Back Width</span>
-              <span class="hud-num" id="hudBackLineWidth">40.1<span>m</span></span>
+              <span class="hud-num" id="hudBackLineWidth">—<span>m</span></span>
             </div>
             <div class="hud-cell">
               <span class="hud-lbl">Ball Speed</span>
@@ -764,7 +766,7 @@ input[type="file"]{display:none}
             </div>
           </div>
           <div class="hud-right-badges">
-            <span class="badge ok" id="hudConfBadge">HIGH CONF</span>
+            <span class="badge" id="hudConfBadge">NO ANALYSIS</span>
           </div>
         </div>
 
@@ -833,7 +835,7 @@ input[type="file"]{display:none}
             </div>
             <span class="card-title">2D Tactical Radar</span>
           </div>
-          <span class="badge" id="radarCountLabel">14 IN-PITCH</span>
+          <span class="badge" id="radarCountLabel">NO ANALYSIS</span>
         </div>
         <div class="radar-canvas-wrap">
           <canvas id="videoPitchCanvas" width="620" height="402"></canvas>
@@ -844,20 +846,20 @@ input[type="file"]{display:none}
       <section class="card inspector-card">
         <div class="card-head">
           <div class="card-title-grp">
-            <span class="card-title mono" id="spcName" style="font-size:13.5px">P0002</span>
-            <span class="badge ok">TRACKED</span>
-            <span class="badge team-b" id="spcTeam">TEAM-B</span>
+            <span class="card-title mono" id="spcName" style="font-size:13.5px">—</span>
+            <span class="badge" id="spcTrackedBadge">NO TRACK</span>
+            <span class="badge" id="spcTeam">—</span>
           </div>
           <select id="videoTrackSelect" class="sel" disabled aria-label="Select tracked player" style="max-width:106px"><option value="">Tracks</option></select>
         </div>
 
         <div class="kv-grid">
-          <div class="kv-cell"><span class="kv-k">Instant Speed</span><span class="kv-v emerald" id="spcSpeed">15.9 km/h</span></div>
-          <div class="kv-cell"><span class="kv-k">Pitch Position</span><span class="kv-v" id="spcPos">59.8 × 47.5 m</span></div>
-          <div class="kv-cell"><span class="kv-k">Nearest Player</span><span class="kv-v" id="spcNearest">P0003 · 8.2 m</span></div>
-          <div class="kv-cell"><span class="kv-k">Confidence</span><span class="kv-v" id="spcConf">0.73 · High</span></div>
-          <div class="kv-cell"><span class="kv-k">1px Sensitivity</span><span class="kv-v" id="spcSens">0.12 m/px</span></div>
-          <div class="kv-cell"><span class="kv-k">Camera Model</span><span class="kv-v" id="spcCamera">Spherical</span></div>
+          <div class="kv-cell"><span class="kv-k">Instant Speed</span><span class="kv-v emerald" id="spcSpeed">—</span></div>
+          <div class="kv-cell"><span class="kv-k">Pitch Position</span><span class="kv-v" id="spcPos">—</span></div>
+          <div class="kv-cell"><span class="kv-k">Nearest Player</span><span class="kv-v" id="spcNearest">—</span></div>
+          <div class="kv-cell"><span class="kv-k">Confidence</span><span class="kv-v" id="spcConf">—</span></div>
+          <div class="kv-cell"><span class="kv-k">1px Sensitivity</span><span class="kv-v" id="spcSens">—</span></div>
+          <div class="kv-cell"><span class="kv-k">Camera Model</span><span class="kv-v" id="spcCamera">—</span></div>
         </div>
 
         <div class="roster-section">
@@ -983,6 +985,7 @@ import {
   validatePositionBenchmark,
 } from './tracking.js?v=10';
 import { drawBroadcastVideoOverlay, drawRadarPitchCanvas, drawTelemetryChart } from './broadcast-overlay.js?v=6';
+import { analysisFrameForTime, videoTimeForAnalysisFrame } from './analysis-time.js?v=1';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -1504,7 +1507,8 @@ function updateDashboardWidgets(frame, metrics) {
   $('#hudBallSpeed').innerHTML = Number.isFinite(metrics?.ballSpeedKmh) ? `${metrics.ballSpeedKmh.toFixed(1)}<span>km/h</span>` : '—<span>km/h</span>';
 
   const confBadge = $('#hudConfBadge'), leftConf = $('#leftConfBadge');
-  const confText = has ? (isLow ? 'LOW CONF' : 'HIGH CONF') : 'READY';
+  const hasMetres = Number.isFinite(shape?.lineHeightMetres) || Number.isFinite(spd);
+  const confText = has ? (hasMetres ? (isLow ? 'LOW CONF' : 'HIGH CONF') : 'PIXEL ONLY') : 'READY';
   confBadge.textContent = confText;
   confBadge.className = `badge ${isLow ? 'warn' : 'ok'}`;
   leftConf.textContent = has ? (isLow ? 'LOW' : 'HIGH') : '—';
@@ -1535,6 +1539,7 @@ function updateDashboardWidgets(frame, metrics) {
     if ($('#videoTrackSelect') && $('#videoTrackSelect').value !== targetObs.id) $('#videoTrackSelect').value = targetObs.id;
     const team = targetObs.teamCluster || 'unknown';
     $('#spcName').textContent = targetObs.displayName || targetObs.id;
+    $('#spcTrackedBadge').textContent = 'TRACKED'; $('#spcTrackedBadge').className = 'badge ok';
     const tBadge = $('#spcTeam');
     tBadge.textContent = team.toUpperCase();
     tBadge.className = `badge ${team === 'team-a' ? 'team-a' : 'team-b'}`;
@@ -1549,6 +1554,30 @@ function updateDashboardWidgets(frame, metrics) {
   }
 }
 
+function clearHudReadouts(statusText = 'No analysis') {
+  // Every readout that can show a measurement goes back to an honest empty state.
+  selectedTrackId = null;
+  updateDashboardWidgets(null, null);
+  const dash = '—';
+  $('#hudConfBadge').textContent = statusText.toUpperCase(); $('#hudConfBadge').className = 'badge';
+  $('#guardStatusText').textContent = 'GSR n/a'; $('#cGsrVal').textContent = dash; $('#guardMedianText').textContent = dash;
+  $('#gaugeSpeedVal').textContent = dash; $('#gaugeTrackBadge').textContent = dash;
+  $('#spcName').textContent = dash; $('#spcTeam').textContent = dash; $('#spcTeam').className = 'badge';
+  $('#spcTrackedBadge').textContent = 'NO TRACK'; $('#spcTrackedBadge').className = 'badge';
+  for (const id of ['spcSpeed', 'spcPos', 'spcNearest', 'spcConf', 'spcSens', 'spcCamera']) $(`#${id}`).textContent = dash;
+  $('#leftProjected').textContent = '0'; $('#radarCountLabel').textContent = statusText.toUpperCase();
+  $('#videoStats').textContent = statusText;
+  renderPlayerRosterPills(null);
+}
+function resetAnalysisDisplay(statusText = 'No analysis') {
+  telemetrySeries = { lineHeight: [], backLineWidth: [], speedByTrack: new Map() };
+  timelineEventsList = [];
+  clearHudReadouts(statusText);
+  $('#frameCounterBadge').textContent = 'CLIP';
+  $('#eventFeedList').dataset.sig = ''; renderEventFeed(-1);
+  drawVideoPitch();
+}
+
 function updateBottomScrubber(totalFrames, frameIdx, timeSec) {
   const fps = analysisResults?.source?.fps || referenceSample?.frameRate || 25;
   const denom = Math.max(1, (totalFrames || 1) - 1);
@@ -1557,7 +1586,8 @@ function updateBottomScrubber(totalFrames, frameIdx, timeSec) {
   $('#timelineFill').style.width = `${pct.toFixed(2)}%`;
   $('#timelinePlayhead').style.left = `${pct.toFixed(2)}%`;
   $('#videoTimelineBar').setAttribute('aria-valuenow', String(Math.round(pct)));
-  const totalSec = totalFrames > 1 ? (totalFrames - 1) / fps : (Number.isFinite(sourceVideo.duration) ? sourceVideo.duration : 0);
+  const analysisStartSec = (analysisResults?.source?.startFrame || 0) / fps;
+  const totalSec = totalFrames > 1 ? analysisStartSec + (totalFrames - 1) / fps : (Number.isFinite(sourceVideo.duration) ? sourceVideo.duration : 0);
   $('#videoTimeReadout').innerHTML = `${formatClock(timeSec)} <span>/ ${formatClock(totalSec)}</span>`;
   $('#frameCounterBadge').textContent = totalFrames ? `F${String(Math.max(0, frameIdx)).padStart(2, '0')} / ${totalFrames - 1}` : 'CLIP';
   $('#videoPlayBtn').textContent = sourceVideo.paused ? '▶' : 'Ⅱ';
@@ -1677,6 +1707,7 @@ function paintVideo() {
     videoCtx.fillStyle = '#4ce384'; videoCtx.fill();
   }
   const importedFrame = currentImportedFrame();
+  if (analysisResults && !importedFrame && analysisFrameIndex < 0) clearHudReadouts('Outside analysed range');
   const visibleDetections = analysisResults
     ? (importedFrame?.observations || []).map((item) => ({
         class: item.class === 'ball' ? 'sports ball' : 'person',
@@ -1800,15 +1831,18 @@ function drawVideoPitch() {
 
 function seekToFrame(frameIndex) {
   const fps = analysisResults?.source?.fps || referenceSample?.frameRate || 25;
-  const maxF = (analysisResults?.frameCountProcessed || referenceSample?.frameCount || 1) - 1;
-  const idx = Math.min(maxF, Math.max(0, Math.round(frameIndex)));
   sourceVideo.pause();
-  sourceVideo.currentTime = idx / fps;
+  sourceVideo.currentTime = videoTimeForAnalysisFrame({
+    frameIndex, fps, startFrame: analysisResults?.source?.startFrame || 0,
+    frameCountProcessed: analysisResults?.frameCountProcessed || referenceSample?.frameCount || 1,
+  });
 }
 function analysisFrameAtCurrentTime() {
   if (!analysisResults) return -1;
-  const idx = Math.max(0, Math.round(sourceVideo.currentTime * analysisResults.source.fps));
-  return Math.min(idx, analysisResults.frameCountProcessed - 1);
+  return analysisFrameForTime({
+    currentTime: sourceVideo.currentTime, fps: analysisResults.source.fps,
+    startFrame: analysisResults.source.startFrame || 0, frameCountProcessed: analysisResults.frameCountProcessed,
+  });
 }
 function updateReferenceFrame(mediaTime = sourceVideo.currentTime) {
   if (!referenceSample) return;
@@ -2079,8 +2113,11 @@ function handleLocalVideoSelect(file) {
   objectUrl = URL.createObjectURL(file); sourceVideo.src = objectUrl; sourceVideo.load();
   $('#videoBox').classList.add('loaded'); $('#modelState').textContent = `${file.name.slice(0, 22)} · LOCAL`;
   $('#loadDetector').disabled = false; $('#clearVideo').disabled = false; $('#invalidateCalibration').disabled = true;
+  $('#analyzeVideo').disabled = false;
   resetVideoTracks(); homography = null; calibrationPoints = [];
   updateBottomScrubber(0, 0, 0);
+  resetAnalysisDisplay('Not analysed');
+  void startBackendAnalysis(file);
 }
 $('#videoFile').addEventListener('change', (e) => handleLocalVideoSelect(e.target.files[0]));
 $('#btnOpenVideo').addEventListener('click', () => $('#videoFile').click());
@@ -2089,26 +2126,35 @@ $('#btnImportAnalysis').addEventListener('click', () => $('#analysisFile').click
 $('#btnImportBenchmark').addEventListener('click', () => $('#benchmarkFile').click());
 $('#btnImportProgress').addEventListener('click', () => $('#progressFile').click());
 
-$('#analysisFile').addEventListener('change', async (e) => {
-  const file = e.target.files[0]; e.currentTarget.value = '';
-  if (!file) return;
+async function importAnalysisFile(file, { fromBackend = false, job = null } = {}) {
   try {
     if (!sourceFile || !sourceVideo.videoWidth) throw new Error('Open matching local video first.');
     const isNd = /\.(ndjson|jsonl)$/i.test(file.name);
     let result, nextIdx = null;
     if (isNd) { const ix = await readNdjsonAnalysis(file); result = ix.metadata; nextIdx = { file, offsets: ix.offsets, metadata: result, currentFrame: null, request: 0 }; }
     else { result = JSON.parse(await file.text()); validateAnalysisMetadata(result); }
-    if (result.source.filename !== sourceFile.name || result.source.sizeBytes !== sourceFile.size) throw new Error('Video filename/size mismatch.');
+    // A server result was produced from this exact upload, so only the byte size must agree (the server may sanitise the filename).
+    if (!fromBackend && result.source.filename !== sourceFile.name) throw new Error('Video filename/size mismatch.');
+    if (result.source.sizeBytes !== sourceFile.size) throw new Error('Video filename/size mismatch.');
     if (result.source.edgeFingerprintSha256 && await edgeFingerprint(sourceFile) !== result.source.edgeFingerprintSha256) throw new Error('Video fingerprint mismatch.');
-    analysisResults = result; analysisIndex = nextIdx; analysisBenchmark = null; analysisFrameIndex = 0; previousAnalysisFrame = null; selectedTrackId = null;
+    resetAnalysisDisplay('Loading analysis');
+    analysisResults = result; analysisIndex = nextIdx; analysisBenchmark = null; analysisFrameIndex = -1; previousAnalysisFrame = null; selectedTrackId = null;
     editableAnalysisFrames = Array.isArray(result.frames) ? result.frames : null;
     timelineEventsList = (Array.isArray(result.calibration?.shots) ? result.calibration.shots.slice(1).map((s) => ({ frameIndex: s.startFrame, label: `Shot ${s.id}` })) : []);
     populateVideoTrackSelector(result); resetVideoTracks(); clearPositionBenchmarkSummary();
-    $('#modelState').textContent = `${result.processing.model} · ${result.frameCountProcessed}F`;
+    const start = result.source.startFrame || 0, fps = result.source.fps || 25;
+    const startNote = fromBackend && job ? ` · starts ${formatClock(start / fps)}${job.autoStart ? ' (auto)' : ''}` : (start ? ` · starts ${formatClock(start / fps)}` : '');
+    $('#modelState').textContent = `${result.processing.model} · ${result.frameCountProcessed}F${startNote}`;
     $('#clearVideo').disabled = false;
-    if (analysisIndex) await loadIndexedAnalysisFrame(0); else { paintVideo(); drawVideoPitch(); }
+    if (fromBackend) sourceVideo.currentTime = start / fps; // jump to the analysed range
+    analysisFrameIndex = analysisFrameAtCurrentTime();
+    if (analysisIndex) await loadIndexedAnalysisFrame(Math.max(0, analysisFrameIndex)); else { paintVideo(); drawVideoPitch(); }
     void precomputeTelemetrySeries(result, isNd ? file : null);
   } catch (err) { $('#modelState').textContent = `IMPORT ERR · ${err.message}`; }
+}
+$('#analysisFile').addEventListener('change', async (e) => {
+  const file = e.target.files[0]; e.currentTarget.value = '';
+  if (file) await importAnalysisFile(file);
 });
 
 $('#benchmarkFile').addEventListener('change', async (e) => {
@@ -2129,12 +2175,145 @@ $('#clearVideo').addEventListener('click', () => {
   referenceSample = null; sourceFile = null; analysisResults = null; analysisIndex = null; analysisBenchmark = null;
   analysisFrameIndex = -1; previousAnalysisFrame = null; editableAnalysisFrames = null; timelineEventsList = []; selectedTrackId = null;
   telemetrySeries = { lineHeight: [], backLineWidth: [], speedByTrack: new Map() };
+  void cancelActiveJob();
   populateVideoTrackSelector(null); resetVideoTracks(); homography = null; calibrationPoints = [];
-  clearPositionBenchmarkSummary(); renderProgressPanel(null);
+  clearPositionBenchmarkSummary(); renderProgressPanel(null); resetAnalysisDisplay('No analysis');
   sourceVideo.pause(); sourceVideo.removeAttribute('src'); sourceVideo.load();
   $('#videoBox').classList.remove('loaded'); $('#clearVideo').disabled = true; $('#modelState').textContent = 'READY';
+  $('#loadDetector').disabled = true; $('#analyzeVideo').disabled = true; $('#calibrateVideo').disabled = true; $('#invalidateCalibration').disabled = true;
   updateDashboardWidgets(null, null); updateBottomScrubber(0, 0, 0); renderHoverTraceChart(); drawVideoPitch(); paintVideo();
 });
+
+// Analyze Video API integration
+const API_BASE = 'http://localhost:8001';
+let currentAnalysisJob = null;
+let analysisPollTimer = null;
+
+async function startAnalysis() {
+  if (!sourceFile) {
+    $('#modelState').textContent = 'Open a video first';
+    return;
+  }
+  
+  $('#analyzeVideo').disabled = true;
+  $('#analysisProgress').style.display = 'block';
+  $('#analysisProgress').textContent = 'Starting analysis...';
+  
+  try {
+    const response = await fetch(`${API_BASE}/api/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        video_path: sourceFile.name, // Note: backend needs actual file path
+        config: {
+          confidence: 0.1,
+          image_size: 960,
+          max_frames: 100,
+          calibration: 'C:/Users/aksha/football/outputs/test_calibration.json',
+          four_way_teams: true
+        }
+      })
+    });
+    
+    if (!response.ok) throw new Error(`API error: ${response.status}`);
+    
+    const job = await response.json();
+    currentAnalysisJob = job.job_id;
+    pollAnalysisJob(job.job_id);
+    
+  } catch (err) {
+    $('#modelState').textContent = `ANALYZE ERR · ${err.message}`;
+    $('#analyzeVideo').disabled = false;
+    $('#analysisProgress').style.display = 'none';
+  }
+}
+
+async function pollAnalysisJob(jobId) {
+  try {
+    const response = await fetch(`${API_BASE}/api/jobs/${jobId}`);
+    if (!response.ok) throw new Error(`API error: ${response.status}`);
+    
+    const job = await response.json();
+    $('#analysisProgress').textContent = `${job.status.toUpperCase()} · ${job.progress.toFixed(1)}% · Frame ${job.current_frame}/${job.total_frames}`;
+    
+    if (job.status === 'completed') {
+      await loadAnalysisFromAPI(job.video_hash);
+      currentAnalysisJob = null;
+      if (analysisPollTimer) clearInterval(analysisPollTimer);
+    } else if (job.status === 'failed') {
+      $('#modelState').textContent = `ANALYSIS FAILED · ${job.error}`;
+      $('#analyzeVideo').disabled = false;
+      $('#analysisProgress').style.display = 'none';
+      if (analysisPollTimer) clearInterval(analysisPollTimer);
+    } else {
+      analysisPollTimer = setTimeout(() => pollAnalysisJob(jobId), 3000);
+    }
+  } catch (err) {
+    $('#modelState').textContent = `POLL ERR · ${err.message}`;
+    $('#analyzeVideo').disabled = false;
+    $('#analysisProgress').style.display = 'none';
+    if (analysisPollTimer) clearInterval(analysisPollTimer);
+  }
+}
+
+async function loadAnalysisFromAPI(videoHash) {
+  try {
+    $('#analysisProgress').textContent = 'Loading results...';
+    
+    const [metaResp, framesResp] = await Promise.all([
+      fetch(`${API_BASE}/api/analysis/${videoHash}/meta`),
+      fetch(`${API_BASE}/api/analysis/${videoHash}/frames?start=0&limit=1000`)
+    ]);
+    
+    if (!metaResp.ok) throw new Error(`Meta API error: ${metaResp.status}`);
+    if (!framesResp.ok) throw new Error(`Frames API error: ${framesResp.status}`);
+    
+    const meta = await metaResp.json();
+    const framesData = await framesResp.json();
+    
+    // Convert API format to UI format
+    const analysis = {
+      ...meta,
+      frames: framesData.frames
+    };
+    
+    // Validate and load
+    validateAnalysisMetadata(analysis);
+    if (analysis.source.filename !== sourceFile.name || analysis.source.sizeBytes !== sourceFile.size) {
+      throw new Error('Video filename/size mismatch with analysis.');
+    }
+    
+    analysisResults = analysis;
+    analysisIndex = null;
+    analysisBenchmark = null;
+    analysisFrameIndex = 0;
+    previousAnalysisFrame = null;
+    selectedTrackId = null;
+    editableAnalysisFrames = Array.isArray(analysis.frames) ? analysis.frames : null;
+    timelineEventsList = (Array.isArray(analysis.calibration?.shots) ? analysis.calibration.shots.slice(1).map((s) => ({ frameIndex: s.startFrame, label: `Shot ${s.id}` })) : []);
+    
+    populateVideoTrackSelector(analysis);
+    resetVideoTracks();
+    clearPositionBenchmarkSummary();
+    $('#modelState').textContent = `${analysis.processing.model} · ${analysis.frameCountProcessed}F`;
+    $('#clearVideo').disabled = false;
+    $('#analyzeVideo').disabled = false;
+    $('#analysisProgress').style.display = 'none';
+    
+    await loadIndexedAnalysisFrame(0);
+    void precomputeTelemetrySeries(analysis, null);
+    
+  } catch (err) {
+    $('#modelState').textContent = `LOAD ERR · ${err.message}`;
+    $('#analyzeVideo').disabled = false;
+    $('#analysisProgress').style.display = 'none';
+  }
+}
+
+$('#analyzeVideo').addEventListener('click', startAnalysis);
+
+// Enable analyze button when video is loaded
+// (already handled in handleLocalVideoSelect)
 
 async function ensureEditableFrames() {
   if (!analysisResults) throw new Error('Load an analysis first.');

@@ -1,0 +1,122 @@
+{
+  "schema": "touchline-video-analysis-1.0",
+  "source": {
+    "filename": "videoplayback_copy.mp4",
+    "sizeBytes": 1163337728,
+    "sha256": "placeholder",
+    "width": 1280,
+    "height": 720,
+    "fps": 25.0,
+    "sourceFrameCount": 154942,
+    "startFrame": 0
+  },
+  "processing": {
+    "detector": "YOLOv26s",
+    "model": "yolo26s.pt",
+    "modelFormat": "Ultralytics checkpoint",
+    "inferenceBackend": "PyTorch",
+    "ultralyticsVersion": "8.4.254",
+    "weightsSha256": "placeholder",
+    "weightsBytes": 0,
+    "openvinoVersion": null,
+    "configSha256": "placeholder",
+    "tracker": "bytetrack.yaml",
+    "trackerSource": "ByteTrack",
+    "inferenceImageSize": 1600,
+    "confidenceThreshold": 0.25,
+    "device": "cpu",
+    "deviceResolved": "cpu",
+    "pitchRoi": [
+      0,
+      0,
+      1280,
+      720
+    ],
+    "tileGrid": [
+      1,
+      1
+    ],
+    "detectFps": 25.0,
+    "detectionStride": 1,
+    "cameraMode": "fixed",
+    "reidMerges": 0,
+    "teamClassification": "deterministic two-cluster torso-colour grouping",
+    "ballProjection": "unavailable without a supported ground-contact/height estimate",
+    "modelLoadWallSeconds": 0,
+    "decodeAndInferenceWallSeconds": 16.0,
+    "secondsPerFrame": 0.8
+  },
+  "calibration": {
+    "cameraModel": "manual-planar-homography",
+    "pitchOrigin": "top-left",
+    "source": "auto-derived",
+    "imagePoints": [
+      [
+        0,
+        0
+      ],
+      [
+        1280,
+        0
+      ],
+      [
+        1280,
+        720
+      ],
+      [
+        0,
+        720
+      ]
+    ],
+    "pitchPointsMetres": [
+      [
+        0,
+        0
+      ],
+      [
+        105.0,
+        0
+      ],
+      [
+        105.0,
+        68.0
+      ],
+      [
+        0,
+        68.0
+      ]
+    ],
+    "inlierCount": 4,
+    "rmsResidualMetres": 0.0,
+    "version": "minimal-run"
+  },
+  "pitch": {
+    "lengthMetres": 105.0,
+    "widthMetres": 68.0,
+    "origin": "top-left"
+  },
+  "frameCountProcessed": 80,
+  "durationProcessedSeconds": 16.0,
+  "frameStorage": "ndjson",
+  "runManifest": "run-manifest.json",
+  "tacticalMetricsFile": null,
+  "stoppedAtCameraChange": null,
+  "tracks": {
+    "1": {
+      "teamCluster": "team-b",
+      "colourSamples": 20
+    },
+    "3": {
+      "teamCluster": "team-b",
+      "colourSamples": 20
+    },
+    "4": {
+      "teamCluster": "team-a",
+      "colourSamples": 20
+    },
+    "5": {
+      "teamCluster": "team-b",
+      "colourSamples": 20
+    }
+  }
+}

@@ -1,0 +1,71 @@
+{
+  "schema": "touchline-video-run-manifest-1.0",
+  "sourceSha256": "79bfe7a11b99a39e664eb18aaa7adea7042ba4b3d103e50c9fbfb610413e66b6",
+  "configSha256": "94f3e9df361fa74a3f79ced4da1eb6b0d04f0e602e271643f9c8473f3916961d",
+  "configuration": {
+    "model": "yolo26s.pt",
+    "weightsSha256": "646f8bc3fe0a656803d95c294f7852321748cb29d13466a1af8862e2db384a1b",
+    "tracker": "bytetrack.yaml",
+    "device": "cpu",
+    "deviceResolved": "cpu",
+    "decodeBackend": "opencv-cpu",
+    "imageSize": 960,
+    "confidence": 0.1,
+    "startFrame": 0,
+    "sourceFrameCount": 1563,
+    "framesProcessed": 10,
+    "sourceFps": 25.0,
+    "detectFps": 25.0,
+    "pitchRoi": [
+      0,
+      0,
+      1280,
+      720
+    ],
+    "tileGrid": [
+      1,
+      1
+    ],
+    "cameraMode": "broadcast",
+    "chunkFrames": 0,
+    "pitchOrigin": "top-left"
+  },
+  "environment": {
+    "python": "3.12.10",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "cpuModel": "Intel64 Family 6 Model 154 Stepping 4, GenuineIntel",
+    "torch": "2.16.0+cpu",
+    "cudaAvailable": false,
+    "acceleratorModel": null,
+    "opencv": "4.12.0",
+    "ultralytics": "8.4.254",
+    "openvino": null,
+    "numpy": "2.2.6"
+  },
+  "timing": {
+    "modelLoadWallSeconds": 4.807838800013997,
+    "decodeAndInferenceWallSeconds": 9.128223999985494,
+    "decodeAndInferenceFramesPerSecond": 1.0955033531184042,
+    "secondsPerFrame": 0.9128223999985494,
+    "artifactExportWallSeconds": 1.1175211000081617,
+    "totalWallSeconds": 15.400468899984844
+  },
+  "memory": {
+    "peakProcessRssBytes": 637087744,
+    "scope": "Peak host-process resident memory; CUDA/other accelerator memory is not included."
+  },
+  "artifacts": [
+    {
+      "path": "analysis.json",
+      "sizeBytes": 146749
+    },
+    {
+      "path": "annotated.mp4",
+      "sizeBytes": 121334
+    },
+    {
+      "path": "tactical_metrics.json",
+      "sizeBytes": 41247
+    }
+  ]
+}

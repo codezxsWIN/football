@@ -1,0 +1,19 @@
+{
+  "id": "a612bed9",
+  "status": "running",
+  "video_path": "C:/Users/aksha/clip_play.mp4",
+  "video_hash": "1dde9d1fc932bdef",
+  "started_at": "2026-12-23T17:22:34.907930",
+  "completed_at": null,
+  "progress": 0.0,
+  "current_frame": 0,
+  "total_frames": 0,
+  "fps": 0.0,
+  "output_dir": null,
+  "error": null,
+  "config": {
+    "confidence": 0.1,
+    "image_size": 1280,
+    "max_frames": 10
+  }
+}

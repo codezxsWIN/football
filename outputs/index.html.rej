@@ -1,0 +1,70 @@
+diff a/outputs/index.html b/outputs/index.html	(rejected hunks)
+@@ -2076,11 +2108,57 @@ function handleLocalVideoSelect(file) {
+   analysisResults = null; analysisIndex = null; analysisBenchmark = null; analysisFrameIndex = -1; previousAnalysisFrame = null;
+   editableAnalysisFrames = null; timelineEventsList = []; sourceFile = file; referenceSample = null; referenceFrameIndex = -1;
+   populateVideoTrackSelector(null); clearPositionBenchmarkSummary();
++  resetAnalysisDisplay('Not analysed');
+   objectUrl = URL.createObjectURL(file); sourceVideo.src = objectUrl; sourceVideo.load();
+   $('#videoBox').classList.add('loaded'); $('#modelState').textContent = `${file.name.slice(0, 22)} · LOCAL`;
+   $('#loadDetector').disabled = false; $('#clearVideo').disabled = false; $('#invalidateCalibration').disabled = true;
+   resetVideoTracks(); homography = null; calibrationPoints = [];
+   updateBottomScrubber(0, 0, 0);
++  void startBackendAnalysis(file);
++}
++
++// ---- Backend analysis (server/touchline_server.py). Open Clip uploads the video, shows real progress, imports the result.
++const BACKEND_URL = new URLSearchParams(location.search).get('backend') || 'http://localhost:8001';
++let analysisJobToken = 0, activeJobId = null;
++const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
++function setEngineStatus(text) { $('#modelState').textContent = text; }
++async function cancelActiveJob() {
++  analysisJobToken += 1;
++  const id = activeJobId; activeJobId = null;
++  if (id) { try { await fetch(`${BACKEND_URL}/api/jobs/${id}`, { method: 'DELETE' }); } catch {} }
++}
++async function startBackendAnalysis(file) {
++  await cancelActiveJob();
++  const token = analysisJobToken;
++  const params = new URLSearchParams(location.search);
++  try {
++    const health = await fetch(`${BACKEND_URL}/api/health`, { cache: 'no-store' }).catch(() => null);
++    if (!health || !health.ok) { setEngineStatus('LOCAL · analysis server offline (run npm start)'); return; }
++    setEngineStatus('UPLOADING CLIP…');
++    const query = new URLSearchParams({ filename: file.name, startFrame: params.get('start') || 'auto', maxFrames: params.get('frames') || '250' });
++    for (const key of ['tracker', 'model', 'confidence', 'imageSize', 'device', 'detectFps', 'camera']) if (params.get(key)) query.set(key, params.get(key));
++    const created = await fetch(`${BACKEND_URL}/api/jobs?${query}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
++    const job0 = await created.json();
++    if (!created.ok) throw new Error(job0.error || `server error ${created.status}`);
++    if (token !== analysisJobToken) { fetch(`${BACKEND_URL}/api/jobs/${job0.id}`, { method: 'DELETE' }).catch(() => {}); return; }
++    activeJobId = job0.id;
++    let job = job0;
++    while (job.status === 'queued' || job.status === 'running') {
++      await sleep(1000);
++      if (token !== analysisJobToken) return;
++      job = await (await fetch(`${BACKEND_URL}/api/jobs/${job0.id}`, { cache: 'no-store' })).json();
++      const eta = Number.isFinite(job.etaSeconds) ? ` · ETA ${formatEtaSeconds(job.etaSeconds)}` : '';
++      const from = job.startFrame != null ? ` · from ${formatClock(job.startFrame / (job.fps || 25))}` : '';
++      setEngineStatus(job.status === 'queued' ? 'QUEUED…' : `ANALYSING ${Math.floor(job.progress || 0)}% · ${job.framesProcessed}/${job.targetFrames || '?'}F${eta}${from}`);
++    }
++    if (job.status !== 'completed') throw new Error((job.error || `job ${job.status}`).split('\n')[0]);
++    const blob = await (await fetch(`${BACKEND_URL}/api/jobs/${job0.id}/result`)).blob();
++    if (token !== analysisJobToken) return;
++    await importAnalysisFile(new File([blob], 'analysis.ndjson', { type: 'application/x-ndjson' }), { fromBackend: true, job });
++  } catch (err) {
++    if (token === analysisJobToken) setEngineStatus(`ANALYSIS FAILED · ${String(err.message).slice(0, 90)}`);
++    console.error('Touchline analysis failed:', err);
++  }
+ }
+ $('#videoFile').addEventListener('change', (e) => handleLocalVideoSelect(e.target.files[0]));
+ $('#btnOpenVideo').addEventListener('click', () => $('#videoFile').click());
+@@ -2129,8 +2216,9 @@ $('#clearVideo').addEventListener('click', () => {
+   referenceSample = null; sourceFile = null; analysisResults = null; analysisIndex = null; analysisBenchmark = null;
+   analysisFrameIndex = -1; previousAnalysisFrame = null; editableAnalysisFrames = null; timelineEventsList = []; selectedTrackId = null;
+   telemetrySeries = { lineHeight: [], backLineWidth: [], speedByTrack: new Map() };
++  void cancelActiveJob();
+   populateVideoTrackSelector(null); resetVideoTracks(); homography = null; calibrationPoints = [];
+-  clearPositionBenchmarkSummary(); renderProgressPanel(null);
++  clearPositionBenchmarkSummary(); renderProgressPanel(null); resetAnalysisDisplay('No analysis');
+   sourceVideo.pause(); sourceVideo.removeAttribute('src'); sourceVideo.load();
+   $('#videoBox').classList.remove('loaded'); $('#clearVideo').disabled = true; $('#modelState').textContent = 'READY';
+   updateDashboardWidgets(null, null); updateBottomScrubber(0, 0, 0); renderHoverTraceChart(); drawVideoPitch(); paintVideo();
