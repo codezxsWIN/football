@@ -60,25 +60,51 @@ class _Track:
     vy: float
     score: float
     missed: int
+    colour: np.ndarray | None = None
 
 
 class LightweightByteTracker:
     """Two-stage (high/low conf) ByteTrack-style IoU+motion Hungarian tracker using `lap`."""
 
-    def __init__(self, high_thresh: float = 0.4, match_iou: float = 0.25, max_missed: int = 25) -> None:
+    def __init__(self, high_thresh: float = 0.4, match_iou: float = 0.25, max_missed: int = 25, new_thresh: float = 0.0, buffer: float = 0.0, reach: float = 0.0, colour_gap: float = 30.0) -> None:
         self.high_thresh = high_thresh
         self.match_iou = match_iou
         self.max_missed = max_missed
+        self.new_thresh = new_thresh  # weaker unmatched detections never start a track
+        self.buffer = buffer  # grow boxes before IoU so small, fast players still overlap
+        self.reach = reach  # then match leftovers by centre distance, in box heights
+        self.colour_gap = colour_gap  # never join detections whose colour differs more than this
         self.reset()
 
     def reset(self) -> None:
         self._tracks: list[_Track] = []
         self._next_id = 1
 
-    def update(self, boxes_xyxy: np.ndarray, class_ids: np.ndarray, scores: np.ndarray) -> list[int | None]:
-        """Return track ID per input detection (same order as inputs)."""
+    def drop_tracks(self) -> None:
+        """Forget every track without reusing IDs (used at camera cuts)."""
+        self._tracks = []
+
+    def _grow(self, boxes: np.ndarray) -> np.ndarray:
+        if not self.buffer or len(boxes) == 0:
+            return boxes
+        pad = (boxes[:, 2:4] - boxes[:, 0:2]) * self.buffer
+        return np.concatenate([boxes[:, 0:2] - pad, boxes[:, 2:4] + pad], axis=1)
+
+    def _closeness(self, tracks: np.ndarray, detections: np.ndarray) -> np.ndarray:
+        """1 at the same centre, 0 at `reach` track-heights away; -1 when the sizes are unalike."""
+        centres_t, centres_d = (tracks[:, :2] + tracks[:, 2:4]) / 2, (detections[:, :2] + detections[:, 2:4]) / 2
+        heights_t = np.maximum(tracks[:, 3] - tracks[:, 1], 1.0)[:, None]
+        ratio = (detections[:, 3] - detections[:, 1])[None, :] / heights_t
+        closeness = 1.0 - np.linalg.norm(centres_t[:, None] - centres_d[None, :], axis=2) / (self.reach * heights_t)
+        return np.where((ratio > 0.65) & (ratio < 1.55), closeness, -1.0)
+
+    def update(self, boxes_xyxy: np.ndarray, class_ids: np.ndarray, scores: np.ndarray, shift: tuple[float, float] = (0.0, 0.0), colours: list[np.ndarray | None] | None = None) -> list[int | None]:
+        """Return track ID per input detection (same order as inputs). `shift` is the camera motion in pixels."""
         n = len(boxes_xyxy)
+        colours = colours if colours is not None else [None] * n
         assigned_ids: list[int | None] = [None] * n
+        for tr in self._tracks:
+            tr.box = tr.box + np.array([shift[0], shift[1], shift[0], shift[1]], dtype=np.float64)
         if n == 0:
             for tr in self._tracks:
                 tr.missed += 1
@@ -98,16 +124,19 @@ class LightweightByteTracker:
         matched_tracks: set[int] = set()
         matched_dets: set[int] = set()
 
-        def associate(det_indices: list[int], track_indices: list[int], iou_gate: float) -> None:
+        def associate(det_indices: list[int], track_indices: list[int], iou_gate: float, by_distance: bool = False) -> None:
             if not det_indices or not track_indices:
                 return
             d_boxes = boxes_xyxy[det_indices]
             t_boxes = pred_arr[track_indices]
-            ious = _iou_matrix(t_boxes, d_boxes)
+            ious = self._closeness(t_boxes, d_boxes) if by_distance else _iou_matrix(self._grow(t_boxes), self._grow(d_boxes))
             cost = np.full((len(track_indices), len(det_indices)), 1e6, dtype=np.float64)
             for ti_pos, ti in enumerate(track_indices):
                 for di_pos, di in enumerate(det_indices):
-                    if self._tracks[ti].class_id == int(class_ids[di]) and ious[ti_pos, di_pos] >= iou_gate:
+                    track = self._tracks[ti]
+                    if by_distance and track.colour is not None and colours[di] is not None and np.linalg.norm(track.colour - colours[di]) > self.colour_gap:
+                        continue
+                    if track.class_id == int(class_ids[di]) and ious[ti_pos, di_pos] >= iou_gate:
                         cost[ti_pos, di_pos] = 1.0 - ious[ti_pos, di_pos]
             _, row_assign, _ = lap.lapjv(cost, extend_cost=True, cost_limit=1.0 - iou_gate + 1e-6)
             for ti_pos, di_pos in enumerate(row_assign):
@@ -127,6 +156,8 @@ class LightweightByteTracker:
                 tr.box = new_box
                 tr.score = float(scores[di])
                 tr.missed = 0
+                if colours[di] is not None:
+                    tr.colour = colours[di] if tr.colour is None else 0.9 * tr.colour + 0.1 * colours[di]
                 assigned_ids[di] = tr.track_id
                 matched_tracks.add(ti)
                 matched_dets.add(di)
@@ -135,6 +166,8 @@ class LightweightByteTracker:
         associate(high_idx, all_tracks, self.match_iou)
         remaining_tracks = [ti for ti in all_tracks if ti not in matched_tracks]
         associate(low_idx, remaining_tracks, max(0.15, self.match_iou - 0.1))
+        if self.reach:
+            associate([i for i in range(n) if i not in matched_dets], [ti for ti in all_tracks if ti not in matched_tracks], 1e-3, by_distance=True)
 
         # Age unmatched tracks
         for ti in range(len(self._tracks)):
@@ -144,7 +177,7 @@ class LightweightByteTracker:
 
         # Spawn new tracks for unmatched high-confidence detections (and any unmatched detections if few)
         for di in range(n):
-            if di in matched_dets:
+            if di in matched_dets or scores[di] < self.new_thresh:
                 continue
             tid = self._next_id
             self._next_id += 1
@@ -156,6 +189,7 @@ class LightweightByteTracker:
                 vy=0.0,
                 score=float(scores[di]),
                 missed=0,
+                colour=colours[di],
             ))
             assigned_ids[di] = tid
         return assigned_ids

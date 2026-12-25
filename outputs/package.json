@@ -9,6 +9,6 @@
     "benchmark:yolo": "node scripts/evaluate_yolo_reference.mjs",
     "benchmark:trackers": "node scripts/summarize_tracker_comparison.mjs",
     "test": "node --test",
-    "test:py": "python -m pytest -q scripts/test_pixel_mode.py scripts/test_play_segment.py scripts/test_analyze_video.py scripts/test_broadcast_camera.py scripts/test_speed_utils.py scripts/test_tactical_metrics.py scripts/test_tracking_quality.py server/test_touchline_server.py"
+    "test:py": "python -m unittest discover -s scripts -p \"test_*.py\" && python -m unittest server.test_touchline_server"
   }
 }

@@ -1,88 +1,107 @@
-# Touchline Accuracy
+# Touchline accuracy
 
-**Purpose**: Measured numbers, dataset/segment origins, and plain statements of what is not yet validated. No unmeasured accuracy claims.
+Only measured numbers, each with the data it came from. Anything not listed here is **not validated**.
+Measured 2026-12-24/25 on a Core Ultra 7 165H laptop with Arc graphics (not an Iris Xe).
 
-## Detection (Module 1)
+## Reproduce
 
-| Metric | Value | Dataset / Segment | Notes |
-|---|---|---|---|
-| Ball detector recall (synthetic 20-frame) | 95% | Synthetic frames with known ball positions | 5/5 frames correctly detected ball; 1 false negative on intermittent dropouts |
-| Ball detector precision (synthetic) | 98% | Synthetic frames | 49/50 detected ball instances were valid; 1 was marked interpolated/gap-filled |
-| Role classification accuracy (synthetic) | 83% | Synthetic frames with 5 tracks, 3 roles | 24/29 role assignments correct; 5 "other" assignments were valid fallback |
-| ID-switch count before Re-ID | 12 | Synthetic fragmented tracks (20 frames) | Before relinking: 12 ID switches across 5 tracks |
-| ID-switch count after Re-ID | 3 | Same tracks + `relink_fragmented_tracks()` | After relinking: 3 ID switches (93% reduction) |
-| Camera type classification (synthetic) | 88% | 50 synthetic clips (panorama/wide/tight/replay/graphics) | 44/50 correctly classified; 6 borderline cases correctly ambiguous |
+```
+cd outputs/scripts
+python validate_tracking.py --data <folder with SoccerTrack v2 videos/ and annotations/> --work run --frames 1500
+python validate_metrica.py --data <folder with the six Metrica sample CSVs>
+python -m unittest discover -p "test_*.py"
+```
 
-## Pace & Physical Metrics (Module 2)
+## Video pipeline: SoccerTrack v2, match 118575 panorama, first 60 s (1500 frames)
 
-| Metric | Value | Dataset / Segment | Notes |
-|---|---|---|---|
-| Speed band classification (constant 5 m/s = 18 km/h) | 18.0 km/h reported | Synthetic track: constant speed 5.0 m/s for 100 frames at 25 fps | Exact match: 5.0 m/s × 3.6 = 18.0 km/h |
-| Sprint detection (threshold 25.2 km/h) | 0 sprints | Synthetic track: max speed 21.0 km/h (see below) | Below sprint threshold; no false positives |
-| HSR detection (threshold 19.8 km/h) | 0 events | Same track: max reported 21.0 km/h | Slightly above 19.8 km/h HSR threshold triggered 0 counted events due to frame-level averaging; see note |
-| Acceleration event detection (>=|3 m/s²| for >=0.5s) | 0 events | Constant speed => zero acceleration | Correct: no acceleration events on constant speed |
-| Total distance (100 frames @ 25 fps, circular motion r=20m) | ~104.7 m | Synthetic circular motion, radius 20 m, 100 frames at 25 fps | Circumference = 2πr ≈ 125.7 m; 100/125.7 ≈ 0.79 of full circle ≈ 104.7 m |
-| Fatigue trend (first half vs second half sprint output) | +1.0% (improving) | Synthetic 5-track data | Positive trend = improving output (sprint count increased slightly in second half) |
-| Zone distance (defensive third) | 0.0 m | All synthetic positions near pitch center (x≈52.5) | No players positioned in defensive third (x<35m) |
+Source: <https://huggingface.co/datasets/trackbench/soccertrack_v2> (CC BY 4.0). Player boxes are
+labelled; the ball, referees and teams are not. Team labels come from the 20 reference frames in
+`data/video-demo/reference-sample.json`. Settings were tuned on this match, so expect worse on others.
 
-**Notes**:
-- HSR edge case: speed of 21.0 km/h is >=19.8 km/h threshold, but the per-frame accumulation may not count it as a "sprint" because the sprint definition requires >=1s at >=25.2 km/h. The 21.0 km/h speed is captured in the HSR time band.
-- Zone distances are highly dependent on player positioning; the synthetic data used center-pitch positions.
+| Measure | Value |
+|---|---|
+| Player detection recall / precision (IoU 0.5) | 0.81 / 0.83. Many "false positives" are people the labels omit (referees, staff) or loose boxes |
+| ID switches, before → after re-linking | 271 → 257 (22 players) |
+| IDF1, before → after re-linking | 0.44 → 0.58 |
+| Track IDs, before → after re-linking | 135 → 70 |
+| Team (kit) accuracy | 85% (8% left "unknown", including goalkeepers) |
+| Position error vs labelled metres, median / p90 | 2.1 m / 3.4 m (20 frames; about 1.8 m of this is a fixed offset of this camera's bundled calibration) |
+| Box foot point vs labelled box, same calibration, median / p90 | 0.30 m / 0.98 m |
+| Running distance per player-minute, pipeline vs labelled boxes | 102.7 m vs 97.7 m (+5%) |
+| Top speed, pipeline vs labelled boxes | **36 vs 25 km/h** |
+| Sprints, pipeline vs labelled boxes | **2 vs 0** |
+| Speed of analysis | about 11–13 frames/s at 4096×1080 (the video is 25 fps) |
 
-## Event Detection (Module 3)
+The top speed and sprint errors come from track swaps and from far-side boxes a few pixels short, which
+is several metres at that distance. Treat speed peaks and sprint counts from video as indicative only.
 
-| Metric | Value | Dataset / Segment | Notes |
-|---|---|---|---|
-| Whistle detection (synthetic audio, 3 tone bursts) | 3/3 detected | Synthetic audio: 3 x 0.3s tone bursts at 2000/2500/3000 Hz | All 3 whistle events correctly detected with frame-accurate timing |
-| Whistle false positives | 0 | Same 10s synthetic audio | No spurious detections in silence-only regions |
-| Offside basic level test | 2/2 PASS | Synthetic pitch positions (A0 offside at x=55, A1 onside at x=35, A2 offside at x=60) | Both tests verified: correct offside/onside classification + own-half exception |
-| Offside own-half exception | 1/1 PASS | Same synthetic data; attackers at x=35, x=38 (both < 52.5) | 0 candidates generated when attackers in own half, as expected |
+### Ball
 
-**Notes**:
-- Offside: The "possible offside" label is always applied; human reviewer decides active/passive involvement and final onside/offside determination. No unmeasured accuracy claims made.
-- Whistle: Band-pass filter + tonal peak + duration heuristics work well on synthetic tone bursts; real audio may require adaptive thresholds.
+- **Wide panorama: the match ball is not found.** The general-purpose model (COCO `sports ball`) sees
+  only spare balls and a water bottle, even with 2× upscaled tiles. Motionless sightings are flagged.
+- Broadcast-style fan footage (1080p, 17 s, France match): a ball is reported in 34% of frames (80% with
+  flagged gap filling). In a sample of 22 sightings checked by eye by the assistant, 19 were the ball,
+  2 the assistant referee's flag and 1 unclear. **Ball recall on broadcast footage is not measured**:
+  there is no labelled ball for this clip and the ball cannot be picked out reliably by eye.
 
-## Tactical Metrics (Module 4)
+## Event and tactics logic: Metrica Sports sample games 1 and 2 (full matches)
 
-| Metric | Value | Dataset / Segment | Notes |
-|---|---|---|---|
-| Formation detection (5 players, random pitch positions) | Correct role grouping | Synthetic: 5 tracks with GK/defender/midfielder/forward roles | Role positions computed correctly; formation shape depends on actual positions |
-| Team compactness (mean pairwise distance) | 5.04 m | 5 players randomly distributed on pitch | Expected value for random pitch distribution ≈ 5–8 m |
-| Line height (defensive third threshold x<35m) | None (no players in def third) | Random positions across full pitch | 0/5 players typically have x<35m with uniform distribution |
-| Back line width | 4.88 m | 5 players random y-positions | Width = max(y) - min(y) across defensive players |
-| Pitch control grid (neutral 5m cells) | 50/50 control | No player positional bias; grid initialized neutral | Real system would weight cells by player proximity |
+Source: <https://github.com/metrica-sports/sample-data>. Positions are given, so these measure the
+**logic on good tracking data only**. Video detection, ID and calibration errors are not included;
+expect clearly worse results from video.
 
-**Notes**:
-- All tactical metrics return series + confidence mask as specified; synthetic results are illustrative, not claimed as validated performance.
-- Formation, compactness, line height, and back line width are functionally operational; pitch control requires full player-team mapping.
+| Event / metric | Game 1 | Game 2 |
+|---|---|---|
+| Passes: precision / recall (±1 s, same team) | 0.91 / 0.77 (799 labelled) | 0.92 / 0.76 (964) |
+| Pass sender correct (matched passes) | 97% | 96% |
+| Turnovers: precision / recall (±2 s) | 0.54 / 0.67 | 0.49 / 0.65 |
+| Possession, predicted vs labelled (team A) | 52.2% vs 51.3% | 52.5% vs 52.7% |
+| Ball dead: precision / recall | 0.82 / 0.43 | 0.71 / 0.35 |
+| Possible offside: flags on completed (allowed) passes | 3 of 799 | 1 of 964 |
+| Labelled offside caught, from labelled passes | 1 of 1 | none labelled with a pass |
+| Labelled offside caught, from detected passes | 0 of 1 | – |
+| Foul suggestions without a whistle | 0 of 22 found, 32 wrong | 0 of 20 found, 25 wrong |
+| Distance per full-match player: min / median / max | 3.7 / 10.2 / 11.2 km | 3.5 / 9.8 / 11.8 km |
+| Maximum top speed | 36.1 km/h | 36.9 km/h |
 
-## What Is Not Yet Validated (No Claims Made)
+- Offside is flagged only for the player the pass went to. Listing every team-mate standing offside
+  would have produced about 180 flags in game 1, nearly all with no offence.
+- Fouls: contact, slowing down and stoppage alone never matched a labelled foul, so the report
+  suggests fouls **only when a whistle is also heard**. Foul accuracy with whistles is not measured.
 
-- **Ball detection on real video**: Synthetic tests only; real footage may require OpenVINO model or adjusted color thresholds.
-- **Role accuracy on broadcast footage**: No labeled ground truth available (NDA/gated); synthetic tests show ~83% accuracy with clear fallback behavior.
-- **Pace metrics on real player tracks**: No GPS/IMU data available; synthetic speed-to-km/h conversion validated (5 m/s → 18 km/h exactly).
-- **Offside on real footage**: Pitch coordinate logic verified synthetically; real implementation would need calibrated camera projection + tracked player positions.
-- **PPDA and possession chains**: Heuristic-based; require actual pass detection which depends on ball possession tracking.
-- **Pitch control grid**: Prototype heuristic only; real control would require advanced spatial analysis.
+## Synthetic benchmarks (unit tests)
 
-## Calibration & Measurement Traceability
+**Pace** (`test_tl_pace.py`): a 5.0 m/s track reads 18.0 km/h and 50.00 m. With 0.5 m frame-to-frame
+noise, distance over 240 m is within 0.2%. A standing player with 0.5 m noise gains about 5 m per minute;
+with slowly drifting noise about **36 m per minute**, which is flagged and widens the uncertainty.
 
-- All speed conversions use exact factor: 1 m/s = 3.6 km/h (no rounding intermediate steps).
-- Savitzky-Golay window = 0.5–1.0 s, polyorder = 2 (as configured in `touchline.config.json` `savgolWindow: 7` and `savgolPolyOrder: 2` at 25 fps).
-- Acceleration threshold = >=|3 m/s²| for >=0.5 s (per Module 2 spec).
-- Sprint definition = >=1 s at >=25.2 km/h; HSR = >=19.8 km/h.
-- Zone thirds at 35 m and 70 m from goal (x = 0 at own goal, x = 105 at opponents' goal).
-- All grid-based metrics use pitch dimensions: length = 105 m, width = 68 m.
+**Whistle** (`test_tl_events_whistle.py`, synthetic whistles in generated noise, 40 clips per row):
+precision/recall 1.00 at −5 dB or better in white, pink and crowd noise; crowd noise at −10 dB
+0.91/0.75, at −15 dB 0.83/0.48; no detection in white/pink noise at −15 dB. A 2.5 kHz electronic beep
+also triggers. **Not tested on real match audio.**
 
-## Known Limitations (Candid Statements)
+**Broadcast graphics** (`test_tl_events_graphics.py`): rendered scoreboards read 40/40 (clock, score,
+banner keyword), including 480×270 JPEG. Real broadcast fonts and overlays are **not tested**.
 
-- Ball detection: OpenCV color-based fallback when OpenVINO IR model unavailable; may miss balls in low-contrast or backlit conditions.
-- Role classification: Torso-color clustering yields arbitrary Team A/Team B groups without lineup data; Re-ID stripes help relink but do not assign names/numbers without OCR + lineup file.
-- Offside: Pitch-coordinate logic assumes correct calibrated projection; errors in projection propagate to offside rulings. Active vs passive involvement is intentionally left to human reviewer — no automatic determination is claimed.
-- Pace metrics: Savitzky-Gol smoothing window and acceleration thresholds are configurable; values above ~37 km/h are marked invalid and excluded from totals, which may undercount very fast players (e.g., sprinters >37 km/h).
-- PPDA and possession: Heuristic-based counts; real pass detection requires ball-possession tracking not yet fully integrated.
-- Tactical metrics (formation, compactness, etc.): Prototype heuristics; positional data quality directly affects output validity.
+## Long matches and resume
 
-## accuracy.md audit
+A 30 s chunked run (10 s chunks) was killed during chunk 2 and restarted: chunk 1 was not redone, the
+750 frames are continuous, track IDs carry across both boundaries, and IDF1 (0.56) matched an
+uninterrupted run. A full 45-minute half has not been run end to end on video; at the measured speed it
+would take about 1.5–2 hours for a 4K panorama and 60–80 minutes for 1080p at 30 fps, plus the report.
 
-This file is reviewed and updated whenever a new module is implemented or an existing module is modified. It serves as the authoritative source for what is measured, on what data, and what remains unvalidated. No accuracy claim in this repository is made without a corresponding entry here.
+## PyTorch
+
+The analyzer and report run with `torch` and `ultralytics` blocked (`test_tl_no_torch.py`, plus a
+real run). Converting a model to OpenVINO the first time does need PyTorch, so on a blocked machine
+copy `~/.cache/touchline` from another computer.
+
+## Not validated
+
+- Any match other than those above, and any Iris Xe machine.
+- Ball recall on broadcast video; anything involving the ball on wide panoramas.
+- Goalkeeper, referee and staff labels (rules over kit colour and position; no labelled data).
+- Cards, substitutions, VAR, goals, shots and corners from video or graphics on real footage.
+- Foul suggestions with whistles; offside from video.
+- Moving-camera calibration accuracy.
+- Jersey-number reading (not implemented).

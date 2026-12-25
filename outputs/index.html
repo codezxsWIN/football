@@ -515,6 +515,56 @@ input[type="file"]{display:none}
 .live-item span{display:block;font:600 9.5px/1 var(--mono);color:var(--muted);text-transform:uppercase;margin-bottom:4px}
 .live-item strong{font:600 12.5px/1.2 var(--sans);color:var(--text)}
 
+/* Play-by-play column */
+.rc-tabs{display:flex;gap:6px;flex-shrink:0}
+.rc-tab{flex:1;padding:7px 8px;border-radius:8px;cursor:pointer;background:var(--panel);border:1px solid var(--border);color:var(--muted);font:600 11px/1 var(--display)}
+.rc-tab.active{color:var(--emerald);border-color:var(--emerald-line);background:var(--emerald-soft)}
+.report-card{flex:1;display:flex;flex-direction:column;gap:8px;padding:10px;min-height:0;overflow-y:auto}
+.right-col:not(.show-report) .report-card,.right-col.show-report .pbp-card,.right-col.show-report .radar-view{display:none}
+.rp-sec summary{cursor:pointer;font:600 11.5px/1.6 var(--display);color:var(--emerald)}
+.rp-row{display:flex;gap:6px;align-items:center;margin:4px 0}.rp-row .sel{flex:1;min-width:0}.rp-wrap{flex-wrap:wrap}
+.rp-table{width:100%;border-collapse:collapse;font:500 10.5px/1.5 var(--mono)}.rp-table th,.rp-table td{padding:2px 4px;text-align:right;border-bottom:1px solid var(--border)}
+.rp-table th:first-child,.rp-table td:first-child{text-align:left}.rp-table tr{cursor:default}.rp-table tr.team-a td:first-child{color:var(--red)}.rp-table tr.team-b td:first-child{color:var(--cyan)}.rp-table td.rp-low{opacity:.55}
+.rp-events{list-style:none;padding:0;max-height:260px;overflow-y:auto}.rp-event{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;padding:4px 0;border-bottom:1px solid var(--border)}
+.rp-event.dismissed{opacity:.45;text-decoration:line-through}.rp-event.confirmed .rp-meta{color:var(--emerald)}
+.rp-link{flex:1;text-align:left;background:none;border:0;color:inherit;cursor:pointer;font-size:11.5px}.rp-meta{font:500 10px/1 var(--mono);color:var(--muted)}.rp-actions{display:flex;gap:4px}
+.rp-notes{padding-left:16px;font-size:10.5px;color:var(--muted);line-height:1.4}
+.right-col:not(.show-radar) .radar-view,.right-col.show-radar .pbp-card{display:none}
+.pbp-card{flex:1}
+.pbp-score{display:flex;align-items:center;gap:7px;padding:10px 12px 8px}
+.pbp-score strong{font:700 22px/1 var(--display);white-space:nowrap;font-variant-numeric:tabular-nums}
+.pbp-name{flex:1;min-width:0;width:0;background:transparent;border:1px solid transparent;border-radius:6px;padding:3px 4px;font:600 12.5px/1.2 var(--display)}
+.pbp-name:hover,.pbp-name:focus{border-color:var(--border-hi);outline:none}
+.pbp-name.right{text-align:right}
+.pbp-dot{width:9px;height:9px;border-radius:50%;flex-shrink:0;background:var(--red)}
+.pbp-dot.b{background:var(--cyan)}
+.pbp-possession{display:flex;align-items:center;gap:8px;padding:0 13px 8px;font:600 10.5px/1 var(--mono)}
+.pbp-bar{flex:1;height:6px;border-radius:4px;overflow:hidden;background:#1d2327}
+.pbp-bar.known{background:var(--cyan)}
+.pbp-bar i{display:block;height:100%;width:0;background:var(--red);transition:width var(--t)}
+.pbp-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;padding:0 12px 8px}
+.pbp-stat{background:var(--well);border:1px solid var(--border);border-radius:7px;padding:5px 2px;text-align:center}
+.pbp-stat strong{display:block;font:700 12px/1.1 var(--mono)}
+.pbp-stat span{display:block;margin-top:2px;font:500 8.5px/1 var(--mono);color:var(--muted);text-transform:uppercase}
+#pbpMomentum{display:block;width:calc(100% - 24px);height:40px;margin:0 12px 8px;flex-shrink:0}
+.pbp-tags{display:flex;flex-wrap:wrap;gap:4px;padding:8px 12px;border-block:1px solid var(--border);background:var(--well)}
+.pbp-tags button{cursor:pointer;padding:5px 7px;border-radius:6px;background:var(--panel-alt);border:1px solid var(--border);font:600 10px/1 var(--mono)}
+.pbp-tags button:hover:not(:disabled){border-color:var(--border-hi)}
+.pbp-tags button:disabled{opacity:0.4;cursor:default}
+.pbp-tags [data-side="team-a"].on{background:var(--red-soft);border-color:var(--red);color:var(--red)}
+.pbp-tags [data-side="team-b"].on{background:var(--cyan-soft);border-color:var(--cyan);color:var(--cyan)}
+.pbp-feed{flex:1;min-height:0;overflow-y:auto;list-style:none;padding:6px 10px}
+.pbp-item{display:flex;align-items:flex-start;gap:8px;padding:6px 8px;border-left:2px solid var(--border);margin-bottom:4px;border-radius:0 7px 7px 0;cursor:pointer}
+.pbp-item:hover{background:#14191c}
+.pbp-item.team-a{border-left-color:var(--red)}
+.pbp-item.team-b{border-left-color:var(--cyan)}
+.pbp-item.goal{background:var(--emerald-soft);font-weight:700}
+.pbp-item time{font:500 10px/1.6 var(--mono);color:var(--muted)}
+.pbp-item p{flex:1;font-size:11.5px;line-height:1.35}
+.pbp-item button{background:none;border:0;color:var(--muted);cursor:pointer;font-size:14px;line-height:1}
+.pbp-empty{padding:14px 8px;color:var(--muted);font-size:11.5px;text-align:center}
+.pbp-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 12px;border-top:1px solid var(--border);font:500 9.5px/1.3 var(--mono);color:var(--muted)}
+
 /* =====================================================================
    RESPONSIVE BREAKPOINTS (ZERO OVERFLOW AT 1130x1000, 1366x768, 1920x1080)
    ===================================================================== */
@@ -569,7 +619,7 @@ input[type="file"]{display:none}
     </nav>
 
     <div class="top-actions" id="analyzeActions">
-      <button id="loadYoloSample" class="btn btn-accent" type="button">15s Live Match</button>
+      <button id="loadYoloSample" class="btn" type="button">Sample</button>
       <button id="btnOpenVideo" class="btn" type="button">Open Clip</button>
       <button id="exportCsvBtn" class="btn" type="button" disabled>Export CSV</button>
       <div class="popover-wrap">
@@ -627,7 +677,7 @@ input[type="file"]{display:none}
               <button id="invalidateCalibration" class="btn btn-sm" type="button" disabled>Reset Cal</button>
               <button id="clearVideo" class="btn btn-sm" type="button" disabled>Clear Stage</button>
             </div>
-            <div id="calibrationText" class="pop-note">Fixed spherical calibration · SHA-256 verified</div>
+            <div id="calibrationText" class="pop-note">No pitch calibration · metre and km/h values are unavailable</div>
             <div id="analysisProgress" class="pop-note" style="display:none"></div>
           </div>
         </div>
@@ -771,11 +821,11 @@ input[type="file"]{display:none}
         </div>
 
         <div class="empty-stage">
-          <h2>Sports Video Tracking Workspace</h2>
-          <p>Load the bundled YOLO26s + ByteTrack panoramic sample, open a local match video, or import an NDJSON analysis run.</p>
+          <h2>Drop a match video</h2>
+          <p>Players are detected, tracked and coloured by team while the video plays. Analysis runs locally on your machine.</p>
           <div class="empty-btns">
-            <button id="heroLoadYolo" class="btn btn-accent" type="button">Load YOLO26s Sample</button>
-            <button id="heroOpenVideo" class="btn" type="button">Open Local Video</button>
+            <button id="heroOpenVideo" class="btn btn-accent" type="button">Open Match Video</button>
+            <button id="heroLoadYolo" class="btn" type="button">View Sample</button>
           </div>
         </div>
 
@@ -793,7 +843,7 @@ input[type="file"]{display:none}
               <button id="videoPlayBtn" class="icon-btn play" type="button" aria-label="Play or pause">▶</button>
               <button id="samplePreviousFrame" class="icon-btn" type="button" aria-label="Previous frame">‹</button>
               <button id="sampleNextFrame" class="icon-btn" type="button" aria-label="Next frame">›</button>
-              <span class="dock-clock" id="videoTimeReadout">00:00.16 <span>/ 00:00.76</span></span>
+              <span class="dock-clock" id="videoTimeReadout">00:00.00 <span>/ 00:00.00</span></span>
             </div>
             <div class="dock-right">
               <button id="chipSpeedsBtn" class="chip-toggle on" type="button">Speeds</button>
@@ -814,8 +864,8 @@ input[type="file"]{display:none}
             <button class="trace-tab" data-metric="backWidth" type="button">[BACK WIDTH]</button>
           </div>
           <div class="trace-readout">
-            <span class="trace-tag" id="traceHoverTag">FRAME 04 · P0002</span>
-            <span class="trace-val" id="traceHoverVal">15.9<span>km/h</span></span>
+            <span class="trace-tag" id="traceHoverTag">FRAME —</span>
+            <span class="trace-val" id="traceHoverVal">—<span>km/h</span></span>
           </div>
         </div>
         <div class="trace-canvas-wrap">
@@ -826,8 +876,46 @@ input[type="file"]{display:none}
 
     <!-- RIGHT COLUMN: KESTREL SPATIAL RADAR + PLAYER INSPECTOR -->
     <aside class="right-col">
+      <div class="rc-tabs" role="tablist" aria-label="Side panel">
+        <button id="rcTabPlays" class="rc-tab active" type="button" role="tab">Play-by-Play</button>
+        <button id="rcTabRadar" class="rc-tab" type="button" role="tab">Radar &amp; Player</button>
+        <button id="rcTabReport" class="rc-tab" type="button" role="tab">Match Report</button>
+      </div>
+
+      <section class="card report-card" id="reportCard" aria-label="Match report"></section>
+
+      <section class="card pbp-card" id="pbpCard">
+        <div class="pbp-score">
+          <span class="pbp-dot"></span>
+          <input id="teamNameA" class="pbp-name" aria-label="Team A name" placeholder="Team A" maxlength="24">
+          <strong id="pbpScore">0 – 0</strong>
+          <input id="teamNameB" class="pbp-name right" aria-label="Team B name" placeholder="Team B" maxlength="24">
+          <span class="pbp-dot b"></span>
+        </div>
+        <div class="pbp-possession" title="Possession (estimated)">
+          <span id="pbpPossA">–</span><div class="pbp-bar" id="pbpBar"><i id="pbpBarA"></i></div><span id="pbpPossB">–</span>
+        </div>
+        <div class="pbp-stats" id="pbpStats"></div>
+        <canvas id="pbpMomentum" width="300" height="40" aria-label="Momentum chart"></canvas>
+        <div class="pbp-tags" id="pbpTags">
+          <button type="button" data-side="team-a" class="on" title="Tag for this team (key 1)">A</button>
+          <button type="button" data-side="team-b" title="Tag for this team (key 2)">B</button>
+          <button type="button" data-tag="goal" title="Key G">⚽ Goal</button>
+          <button type="button" data-tag="shot" title="Key S">Shot</button>
+          <button type="button" data-tag="corner" title="Key C">Corner</button>
+          <button type="button" data-tag="foul" title="Key F">Foul</button>
+          <button type="button" data-tag="yellow" title="Key Y">🟨</button>
+          <button type="button" data-tag="red" title="Key R">🟥</button>
+        </div>
+        <ol class="pbp-feed" id="pbpFeed" aria-live="polite"></ol>
+        <div class="pbp-foot">
+          <span>Possession &amp; passes are estimates</span>
+          <button id="pbpExport" class="btn btn-sm" type="button" disabled>Export</button>
+        </div>
+      </section>
+
       <!-- Live 2D Tactical Pitch Radar -->
-      <section class="card">
+      <section class="card radar-view">
         <div class="card-head">
           <div class="card-title-grp">
             <div class="orb-icon">
@@ -843,7 +931,7 @@ input[type="file"]{display:none}
       </section>
 
       <!-- Kestrel Player Inspector (KST-EO 1 Style) -->
-      <section class="card inspector-card">
+      <section class="card inspector-card radar-view">
         <div class="card-head">
           <div class="card-title-grp">
             <span class="card-title mono" id="spcName" style="font-size:13.5px">—</span>
@@ -984,8 +1072,10 @@ import {
   sampleObservationAt, splitTrackAtFrame, summarizeMovement, summarizeTeamShape,
   validatePositionBenchmark,
 } from './tracking.js?v=10';
-import { drawBroadcastVideoOverlay, drawRadarPitchCanvas, drawTelemetryChart } from './broadcast-overlay.js?v=6';
+import { drawBroadcastVideoOverlay, drawRadarPitchCanvas, drawTelemetryChart } from './broadcast-overlay.js?v=8';
 import { analysisFrameForTime, videoTimeForAnalysisFrame } from './analysis-time.js?v=1';
+import { TAG_TYPES, TEAMS, createFeed, extendFeed, matchStats, timeline, commentary, momentum } from './play-feed.js?v=1';
+import { createReportPanel } from './report-panel.js?v=1';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -1265,6 +1355,22 @@ renderReplay();
 
 /* ==================== ANALYZE VIDEO SPORTS COMMAND LOGIC ==================== */
 const sourceVideo = $('#sourceVideo'), overlay = $('#videoOverlay'), videoCtx = overlay.getContext('2d');
+const API_BASE = new URLSearchParams(location.search).get('backend') || 'http://localhost:8001';
+const ROLE_LABELS = { goalkeeper: 'GK', referee: 'REF', staff: 'STAFF', other: 'OTHER' };
+const reportPanel = createReportPanel({
+  host: $('#reportCard'),
+  apiBase: API_BASE,
+  teamName: (team) => teamNames()[TEAMS.indexOf(team)],
+  onSeek: (seconds) => { sourceVideo.pause(); if (liveRun) liveRun.buffering = false; sourceVideo.currentTime = Math.max(0, seconds - 1); },
+  onSelectTrack: (id) => { showSidePanel('radar'); selectTrack(id); },
+  onCalibrationStart: () => { sourceVideo.pause(); if (liveRun) liveRun.buffering = false; },
+  onCalibrationChange: () => { overlay.classList.toggle('calibrating', reportPanel.isCalibrating()); paintVideo(); },
+  onRecalibrate: (calibration, time) => {
+    if (!sourceFile) return;
+    const startFrame = calibration.camera === 'moving' ? Math.round(time * (analysisResults?.source?.fps || 30)) : 0;
+    handleLocalVideoSelect(sourceFile, { calibration, startFrame });
+  },
+});
 const radarCanvas = $('#videoPitchCanvas'), traceCanvas = $('#hoverTraceCanvas');
 let objectUrl = null, sourceFile = null, analysisResults = null, analysisIndex = null, analysisBenchmark = null;
 let analysisFrameIndex = -1, previousAnalysisFrame = null, lastRadarHitTargets = [], lastVideoHitTargets = [], editableAnalysisFrames = null;
@@ -1511,7 +1617,7 @@ function updateDashboardWidgets(frame, metrics) {
   const confText = has ? (hasMetres ? (isLow ? 'LOW CONF' : 'HIGH CONF') : 'PIXEL ONLY') : 'READY';
   confBadge.textContent = confText;
   confBadge.className = `badge ${isLow ? 'warn' : 'ok'}`;
-  leftConf.textContent = has ? (isLow ? 'LOW' : 'HIGH') : '—';
+  leftConf.textContent = has && hasMetres ? (isLow ? 'LOW' : 'HIGH') : '—';
   leftConf.className = `badge ${isLow ? 'warn' : 'ok'}`;
 
   // Compact KPI bar (<1320px)
@@ -1541,16 +1647,17 @@ function updateDashboardWidgets(frame, metrics) {
     $('#spcName').textContent = targetObs.displayName || targetObs.id;
     $('#spcTrackedBadge').textContent = 'TRACKED'; $('#spcTrackedBadge').className = 'badge ok';
     const tBadge = $('#spcTeam');
-    tBadge.textContent = team.toUpperCase();
-    tBadge.className = `badge ${team === 'team-a' ? 'team-a' : 'team-b'}`;
+    tBadge.textContent = team === 'unknown' ? 'OTHER' : team.toUpperCase();
+    tBadge.className = `badge ${['team-a', 'team-b'].includes(team) ? team : ''}`;
     $('#spcSpeed').textContent = Number.isFinite(spd) ? `${spd.toFixed(1)} km/h` : '—';
     const pt = targetObs.projection?.pitchPointMetres;
-    $('#spcPos').textContent = targetObs.projection?.status === 'projected' && pt ? `${pt.x.toFixed(1)} × ${pt.y.toFixed(1)} m` : (targetObs.projection?.status || '—');
+    $('#spcPos').textContent = targetObs.projection?.status === 'projected' && pt ? `${pt.x.toFixed(1)} × ${pt.y.toFixed(1)} m` : (targetObs.projection?.status === 'missing-calibration' ? '—' : targetObs.projection?.status || '—');
     $('#spcNearest').textContent = nearest ? `${nearest.obs.id} · ${nearest.dist.toFixed(1)} m` : '—';
     const c = targetObs.confidence ?? 0;
     $('#spcConf').textContent = `${c.toFixed(2)} · ${c >= 0.65 ? 'High' : 'Mod'}`;
     $('#spcSens').textContent = Number.isFinite(targetObs.projection?.sensitivityMetresPerPixel) ? `${targetObs.projection.sensitivityMetresPerPixel.toFixed(2)} m/px` : '—';
-    $('#spcCamera').textContent = targetObs.projection?.cameraModel === 'fixed-spherical-panorama' ? 'Spherical' : (targetObs.projection?.cameraModel || 'Planar');
+    const cameraModel = targetObs.projection?.cameraModel;
+    $('#spcCamera').textContent = cameraModel === 'fixed-spherical-panorama' ? 'Spherical' : cameraModel === 'uncalibrated-pixel-space' ? 'Uncalibrated' : (cameraModel || 'Planar');
   }
 }
 
@@ -1616,12 +1723,14 @@ function renderPlayerRosterPills(frame) {
     return;
   }
   const activeId = resolveActiveTrackId(null) || '';
-  const people = frame.observations.filter((o) => o.class === 'person' && o.id && o.projection?.status === 'projected');
-  const sig = `${frame.frameIndex}:${activeId}:${people.map((p) => p.id).join(',')}`;
+  const people = frame.observations.filter((o) => o.class === 'person' && o.id && ['projected', 'missing-calibration'].includes(o.projection?.status))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  // Rebuild only when the list itself changes, so a button stays clickable during playback.
+  const sig = `${activeId}:${people.map((p) => `${p.id}${p.teamCluster}`).join(',')}`;
   if (host.dataset.sig === sig) return;
   host.dataset.sig = sig;
   const frag = document.createDocumentFragment();
-  for (const p of people.slice(0, 18)) {
+  for (const p of people.slice(0, 26)) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `player-pill${p.id === activeId ? ' active' : ''}`;
@@ -1702,7 +1811,7 @@ function paintVideo() {
   resizeVideoOverlay();
   if (!overlay.width) return;
   videoCtx.clearRect(0, 0, overlay.width, overlay.height);
-  for (const pt of calibrationPoints) {
+  for (const pt of [...calibrationPoints, ...reportPanel.points().map((p) => [p.x, p.y])]) {
     videoCtx.beginPath(); videoCtx.arc(pt[0], pt[1], Math.max(6, overlay.width / 110), 0, Math.PI * 2);
     videoCtx.fillStyle = '#4ce384'; videoCtx.fill();
   }
@@ -1711,7 +1820,7 @@ function paintVideo() {
   const visibleDetections = analysisResults
     ? (importedFrame?.observations || []).map((item) => ({
         class: item.class === 'ball' ? 'sports ball' : 'person',
-        id: item.id, displayName: item.displayName, team: item.teamCluster,
+        id: item.id, displayName: item.displayName || ROLE_LABELS[item.role], team: item.teamCluster,
         trackState: item.trackState, score: item.confidence,
         box: [item.boxXYXY[0], item.boxXYXY[1], item.boxXYXY[2] - item.boxXYXY[0], item.boxXYXY[3] - item.boxXYXY[1]],
       }))
@@ -1807,6 +1916,14 @@ function drawVideoPitch() {
     const shape = metrics?.teamB || metrics?.teamA;
     $('#leftProjected').textContent = String(projected);
     $('#radarCountLabel').textContent = `${projected} IN-PITCH · ${outside} OUT`;
+    // Uncalibrated clips have no metre positions, so report who is marked instead.
+    const marked = analysisResults.calibration?.cameraModel === 'uncalibrated-pixel-space'
+      ? (frame.observations || []).filter((o) => o.class === 'person') : null;
+    if (marked) {
+      const a = marked.filter((o) => o.teamCluster === 'team-a').length, b = marked.filter((o) => o.teamCluster === 'team-b').length;
+      $('#leftProjected').textContent = String(marked.length);
+      $('#radarCountLabel').textContent = `A ${a} · B ${b} · OTHER ${marked.length - a - b}`;
+    }
     lastRadarHitTargets = drawRadarPitchCanvas(radarCanvas, {
       pitch, origin, markers, references, trailSegments,
       selectedTrackId: selTid,
@@ -1814,7 +1931,7 @@ function drawVideoPitch() {
     });
     renderPlayerRosterPills(frame);
     renderHoverTraceChart();
-    updateBottomScrubber(analysisResults.frameCountProcessed, frame.frameIndex, frame.timeSeconds);
+    updateBottomScrubber(analysisResults.targetFrames || analysisResults.frameCountProcessed, frame.frameIndex, frame.timeSeconds);
     const bm = analysisBenchmark?.perFrame?.find((i) => i.frameIndex === frame.frameIndex);
     if (bm) {
       const tot = referenceSample?.groundTruthFrames?.[String(frame.frameIndex)]?.length || 22;
@@ -1822,7 +1939,7 @@ function drawVideoPitch() {
       $('#cGsrVal').textContent = `${bm.matchesWithinThreshold}/${tot}`;
       $('#guardMedianText').textContent = `${analysisBenchmark.matchedPositionErrorMetres.median.toFixed(2)} m med`;
     }
-    $('#videoStats').textContent = `${analysisResults.processing.model} · ${projected} proj`;
+    $('#videoStats').textContent = `${analysisResults.processing.model} · ${marked ? `${marked.length} players` : `${projected} proj`}`;
     return;
   }
 
@@ -1839,10 +1956,10 @@ function seekToFrame(frameIndex) {
 }
 function analysisFrameAtCurrentTime() {
   if (!analysisResults) return -1;
-  return analysisFrameForTime({
-    currentTime: sourceVideo.currentTime, fps: analysisResults.source.fps,
-    startFrame: analysisResults.source.startFrame || 0, frameCountProcessed: analysisResults.frameCountProcessed,
-  });
+  const { fps, startFrame = 0 } = analysisResults.source, count = analysisResults.frameCountProcessed;
+  // A finished video sits past its last frame, further still when the soundtrack outlasts the picture.
+  if (sourceVideo.ended && sourceVideo.currentTime - (startFrame + count) / fps < 1) return count - 1;
+  return analysisFrameForTime({ currentTime: sourceVideo.currentTime, fps, startFrame, frameCountProcessed: count });
 }
 function updateReferenceFrame(mediaTime = sourceVideo.currentTime) {
   if (!referenceSample) return;
@@ -1863,9 +1980,11 @@ function tick(now) {
     renderReplay();
   }
   lastTick = now;
+  updatePlayFeed();
 
   if (referenceSample) updateReferenceFrame();
   if (analysisResults) {
+    steerLivePlayback();
     const idx = analysisFrameAtCurrentTime();
     if (idx !== analysisFrameIndex) {
       analysisFrameIndex = idx;
@@ -1901,6 +2020,161 @@ function tick(now) {
 }
 requestAnimationFrame(tick);
 
+/* ==================== PLAY-BY-PLAY ==================== */
+let playFeed = createFeed(), playFeedFrames = null, playSignature = '', playListSignature = '', playTags = [], tagSide = 'team-a';
+
+function showSidePanel(name) {
+  $('.right-col').classList.toggle('show-radar', name === 'radar');
+  $('.right-col').classList.toggle('show-report', name === 'report');
+  $('#rcTabPlays').classList.toggle('active', name === 'plays');
+  $('#rcTabRadar').classList.toggle('active', name === 'radar');
+  $('#rcTabReport').classList.toggle('active', name === 'report');
+  if (name === 'radar') drawVideoPitch();
+}
+$('#rcTabPlays').addEventListener('click', () => showSidePanel('plays'));
+$('#rcTabRadar').addEventListener('click', () => showSidePanel('radar'));
+$('#rcTabReport').addEventListener('click', () => showSidePanel('report'));
+
+const playStorageKey = () => (sourceFile ? `touchline-tags:${sourceFile.name}:${sourceFile.size}` : null);const teamNames = () => TEAMS.map((team, i) => $(i ? '#teamNameB' : '#teamNameA').value.trim() || analysisResults?.kits?.[team] || (i ? 'Team B' : 'Team A'));
+
+function savePlayNotes() {
+  const key = playStorageKey();
+  if (key) localStorage.setItem(key, JSON.stringify({ tags: playTags, names: [$('#teamNameA').value, $('#teamNameB').value] }));
+}
+
+function loadPlayNotes() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(playStorageKey())); } catch {}
+  playTags = Array.isArray(saved?.tags) ? saved.tags : [];
+  $('#teamNameA').value = saved?.names?.[0] || '';
+  $('#teamNameB').value = saved?.names?.[1] || '';
+}
+
+const playTime = (frame) => (analysisResults?.source?.startFrame || 0) / (analysisResults?.source?.fps || 30) + frame / (analysisResults?.source?.fps || 30);
+
+function updatePlayFeed() {
+  if (editableAnalysisFrames !== playFeedFrames) {
+    playFeed = createFeed(); playFeedFrames = editableAnalysisFrames; playSignature = ''; playListSignature = '';
+    loadPlayNotes();
+  }
+  if (playFeedFrames) extendFeed(playFeed, playFeedFrames);
+  // Everything up to the playhead has happened, even where no frame was analysed at this exact instant.
+  const { fps = 30, startFrame = 0 } = analysisResults?.source || {};
+  const index = playFeedFrames && analysisResults ? Math.min(Math.round(sourceVideo.currentTime * fps) - startFrame, playFeed.count - 1) : -1;
+  const names = teamNames();
+  const stats = matchStats(playFeed, playTags, index);
+  const items = timeline(playFeed, playTags, index);
+  const signature = JSON.stringify([names, stats, items.length, items[0]?.frame, Boolean(analysisResults)]);
+  if (signature === playSignature) return;
+  playSignature = signature;
+
+  $('#teamNameA').placeholder = analysisResults?.kits?.['team-a'] || 'Team A';
+  $('#teamNameB').placeholder = analysisResults?.kits?.['team-b'] || 'Team B';
+  $('#pbpScore').textContent = `${stats.score[0]} – ${stats.score[1]}`;
+  $('#pbpPossA').textContent = stats.possession ? `${stats.possession[0]}%` : '–';
+  $('#pbpPossB').textContent = stats.possession ? `${stats.possession[1]}%` : '–';
+  $('#pbpBar').classList.toggle('known', Boolean(stats.possession));
+  $('#pbpBarA').style.width = `${stats.possession?.[0] || 0}%`;
+  $('#pbpStats').replaceChildren(...[['passes', 'Passes'], ['wins', 'Ball won'], ['shot', 'Shots'], ['corner', 'Corners']].map(([key, label]) => {
+    const cell = document.createElement('div'); cell.className = 'pbp-stat';
+    const value = document.createElement('strong'); value.textContent = `${stats[key][0]} · ${stats[key][1]}`;
+    const name = document.createElement('span'); name.textContent = label;
+    cell.append(value, name);
+    return cell;
+  }));
+  $('#pbpExport').disabled = !analysisResults;
+  document.querySelectorAll('#pbpTags [data-tag]').forEach((button) => { button.disabled = !analysisResults; });
+  // The list is rebuilt only when its lines change, so its buttons stay clickable while the numbers tick.
+  const listSignature = JSON.stringify([names, Boolean(analysisResults), items.length, items[0]?.frame, playTags.map((t) => t.id)]);
+  if (listSignature !== playListSignature) { playListSignature = listSignature; renderPlayItems(items, names); }
+  drawMomentum(index);
+}
+
+function renderPlayItems(items, names) {
+  const host = $('#pbpFeed');
+  const nodes = items.slice(0, 200).map((item) => {
+    const { icon, text } = commentary(item, names, playTags);
+    const row = document.createElement('li');
+    row.className = `pbp-item ${item.team || ''} ${item.type}`;
+    const time = document.createElement('time'); time.textContent = formatClock(playTime(item.frame)).slice(0, 5);
+    const line = document.createElement('p'); line.textContent = `${icon} ${text}`;
+    row.append(time, line);
+    if (item.tagged) {
+      const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '×'; remove.title = 'Remove this tag';
+      remove.addEventListener('click', (e) => { e.stopPropagation(); playTags = playTags.filter((t) => t.id !== item.id); savePlayNotes(); updatePlayFeed(); });
+      row.append(remove);
+    }
+    row.addEventListener('click', () => seekToFrame(item.frame));
+    return row;
+  });
+  if (!nodes.length) {
+    const empty = document.createElement('li'); empty.className = 'pbp-empty';
+    empty.textContent = analysisResults ? 'Moments appear here as the video plays. Tag goals, shots and cards with the buttons above.' : 'Open a match video to start the play-by-play.';
+    nodes.push(empty);
+  }
+  host.replaceChildren(...nodes);
+}
+
+function drawMomentum(index) {
+  const canvas = $('#pbpMomentum'), context = canvas.getContext('2d');
+  const { width, height } = canvas, middle = height / 2;
+  context.clearRect(0, 0, width, height);
+  context.fillStyle = 'rgba(255,255,255,0.12)';
+  context.fillRect(0, middle, width, 1);
+  const total = Math.max(1, analysisResults?.targetFrames || playFeed.count);
+  const covered = (Math.min(index + 1, playFeed.count) / total) * width;
+  const values = momentum(playFeed, index, 60);
+  values.forEach((value, i) => {
+    context.fillStyle = value > 0 ? '#ef5350' : '#56ccf2';
+    const bar = Math.abs(value) * (middle - 2);
+    context.fillRect((i * covered) / values.length, value > 0 ? middle - bar : middle + 1, Math.max(1, covered / values.length - 1), bar);
+  });
+  context.font = '11px system-ui';
+  context.textAlign = 'center';
+  for (const item of timeline(playFeed, playTags, index)) {
+    if (item.type !== 'goal' && item.type !== 'roar') continue;
+    const x = Math.min(width - 6, Math.max(6, (item.frame / total) * width));
+    context.fillStyle = '#f5a623';
+    context.fillText(item.type === 'goal' ? '⚽' : '●', x, item.team === 'team-b' ? height - 2 : 10);
+  }
+}
+
+function addPlayTag(type) {
+  if (!analysisResults || !sourceVideo.src) return;
+  const { fps = 30, startFrame = 0 } = analysisResults.source;
+  // Never later than the last analysed frame, or a tag at the very end of the video would not show.
+  const frame = Math.max(0, Math.min(Math.round(sourceVideo.currentTime * fps) - startFrame, analysisResults.targetFrames - 1 || Infinity));
+  playTags.push({ id: `tag-${Date.now().toString(36)}-${playTags.length}`, type, team: tagSide, frame });
+  savePlayNotes();
+  updatePlayFeed();
+}
+
+function chooseTagSide(side) {
+  tagSide = side;
+  document.querySelectorAll('#pbpTags [data-side]').forEach((button) => button.classList.toggle('on', button.dataset.side === side));
+}
+
+$('#pbpTags').addEventListener('click', (e) => {
+  const button = e.target.closest('button');
+  if (button?.dataset.side) chooseTagSide(button.dataset.side);
+  if (button?.dataset.tag) addPlayTag(button.dataset.tag);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.target.closest?.('input, select, textarea') || !videoPanel.classList.contains('active')) return;
+  if (e.key === '1' || e.key === '2') return chooseTagSide(TEAMS[Number(e.key) - 1]);
+  const type = Object.keys(TAG_TYPES).find((name) => TAG_TYPES[name].key === e.key.toLowerCase());
+  if (type) addPlayTag(type);
+});
+for (const input of [$('#teamNameA'), $('#teamNameB')]) input.addEventListener('input', () => { savePlayNotes(); updatePlayFeed(); });
+$('#pbpExport').addEventListener('click', () => {
+  const names = teamNames(), last = playFeed.count - 1;
+  const events = timeline(playFeed, playTags, Infinity).reverse().map((item) => ({
+    time: formatClock(playTime(item.frame)), type: item.type, team: names[TEAMS.indexOf(item.team)] || null,
+    source: item.tagged ? 'tagged' : 'automatic', text: commentary(item, names, playTags).text,
+  }));
+  triggerDownload('play-by-play.json', JSON.stringify({ teams: names, stats: matchStats(playFeed, playTags, Math.max(last, ...playTags.map((t) => t.frame))), events }, null, 2));
+});
+
 /* ==================== LOADERS, EXPORTS & CONTROLS ==================== */
 function waitForVideoMetadata(video) {
   if (video.readyState >= 1 && video.videoWidth > 0) return Promise.resolve();
@@ -1914,7 +2188,7 @@ function waitForVideoMetadata(video) {
 }
 async function loadBundledVideo() {
   const resp = await fetch('./data/video-demo/118575.f0-19.mp4');
-  if (!resp.ok) throw new Error(`Sample video fetch failed (${resp.status}).`);
+  if (!resp.ok) throw new Error(resp.status === 404 ? 'The sample video is not stored in the repository; open your own clip.' : `Sample video fetch failed (${resp.status}).`);
   const blob = await resp.blob();
   if (objectUrl) { URL.revokeObjectURL(objectUrl); objectUrl = null; }
   objectUrl = URL.createObjectURL(blob);
@@ -1991,6 +2265,8 @@ async function loadIndexedAnalysisFrame(frameIndex) {
 }
 
 async function loadLive15sClip(autoplay = true) {
+  void cancelActiveJob();
+  showSidePanel('radar');
   $('#loadYoloSample').disabled = true;
   $('#modelState').textContent = 'LOADING 15S 118575 MATCH…';
   try {
@@ -2094,6 +2370,7 @@ $('#heroLoadYolo').addEventListener('click', () => void loadLive15sClip(true));
 
 $('#loadReferenceSample').addEventListener('click', async () => {
   try {
+    void cancelActiveJob();
     const sample = await (await fetch('./data/video-demo/reference-sample.json')).json();
     referenceSample = sample; analysisResults = null; analysisIndex = null; analysisBenchmark = null;
     analysisFrameIndex = -1; referenceFrameIndex = -1; populateVideoTrackSelector(null);
@@ -2104,22 +2381,31 @@ $('#loadReferenceSample').addEventListener('click', async () => {
   } catch (err) { $('#modelState').textContent = `REF ERR · ${err.message}`; }
 });
 
-function handleLocalVideoSelect(file) {
+function handleLocalVideoSelect(file, options = {}) {
   if (!file) return;
   if (objectUrl) URL.revokeObjectURL(objectUrl);
   analysisResults = null; analysisIndex = null; analysisBenchmark = null; analysisFrameIndex = -1; previousAnalysisFrame = null;
   editableAnalysisFrames = null; timelineEventsList = []; sourceFile = file; referenceSample = null; referenceFrameIndex = -1;
   populateVideoTrackSelector(null); clearPositionBenchmarkSummary();
-  objectUrl = URL.createObjectURL(file); sourceVideo.src = objectUrl; sourceVideo.load();
+  objectUrl = URL.createObjectURL(file); sourceVideo.src = objectUrl; sourceVideo.loop = false; sourceVideo.load();
   $('#videoBox').classList.add('loaded'); $('#modelState').textContent = `${file.name.slice(0, 22)} · LOCAL`;
   $('#loadDetector').disabled = false; $('#clearVideo').disabled = false; $('#invalidateCalibration').disabled = true;
   $('#analyzeVideo').disabled = false;
   resetVideoTracks(); homography = null; calibrationPoints = [];
   updateBottomScrubber(0, 0, 0);
   resetAnalysisDisplay('Not analysed');
-  void startBackendAnalysis(file);
+  void startBackendAnalysis(file, options);
 }
-$('#videoFile').addEventListener('change', (e) => handleLocalVideoSelect(e.target.files[0]));
+$('#videoFile').addEventListener('change', (e) => { handleLocalVideoSelect(e.target.files[0]); e.target.value = ''; });
+$('#videoBox').addEventListener('dragover', (e) => e.preventDefault());
+$('#videoBox').addEventListener('drop', (e) => {
+  e.preventDefault();
+  const file = e.dataTransfer.files[0];
+  if (file && (file.type.startsWith('video/') || /\.(mp4|mov|mkv|avi|webm|m4v|ts)$/i.test(file.name))) handleLocalVideoSelect(file);
+});
+sourceVideo.addEventListener('error', () => {
+  if (sourceFile) setEngineStatus('NO PLAYBACK');
+});
 $('#btnOpenVideo').addEventListener('click', () => $('#videoFile').click());
 $('#heroOpenVideo').addEventListener('click', () => $('#videoFile').click());
 $('#btnImportAnalysis').addEventListener('click', () => $('#analysisFile').click());
@@ -2154,7 +2440,7 @@ async function importAnalysisFile(file, { fromBackend = false, job = null } = {}
 }
 $('#analysisFile').addEventListener('change', async (e) => {
   const file = e.target.files[0]; e.currentTarget.value = '';
-  if (file) await importAnalysisFile(file);
+  if (file) { void cancelActiveJob(); await importAnalysisFile(file); }
 });
 
 $('#benchmarkFile').addEventListener('change', async (e) => {
@@ -2176,6 +2462,7 @@ $('#clearVideo').addEventListener('click', () => {
   analysisFrameIndex = -1; previousAnalysisFrame = null; editableAnalysisFrames = null; timelineEventsList = []; selectedTrackId = null;
   telemetrySeries = { lineHeight: [], backLineWidth: [], speedByTrack: new Map() };
   void cancelActiveJob();
+  reportPanel.reset();
   populateVideoTrackSelector(null); resetVideoTracks(); homography = null; calibrationPoints = [];
   clearPositionBenchmarkSummary(); renderProgressPanel(null); resetAnalysisDisplay('No analysis');
   sourceVideo.pause(); sourceVideo.removeAttribute('src'); sourceVideo.load();
@@ -2184,136 +2471,163 @@ $('#clearVideo').addEventListener('click', () => {
   updateDashboardWidgets(null, null); updateBottomScrubber(0, 0, 0); renderHoverTraceChart(); drawVideoPitch(); paintVideo();
 });
 
-// Analyze Video API integration
-const API_BASE = 'http://localhost:8001';
-let currentAnalysisJob = null;
-let analysisPollTimer = null;
+// ---- Live analysis: upload the clip, then draw boxes as the server produces frames.
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let liveRun = null;
+const LONG_SECONDS = 600; // longer videos run as resumable chunked jobs
 
-async function startAnalysis() {
-  if (!sourceFile) {
-    $('#modelState').textContent = 'Open a video first';
-    return;
-  }
-  
-  $('#analyzeVideo').disabled = true;
+function setEngineStatus(text) {
+  const note = sourceVideo.error ? ' · THIS BROWSER CANNOT PLAY THE FILE, USE MP4 (H.264)' : '';
+  $('#modelState').textContent = `${text}${note}`;
   $('#analysisProgress').style.display = 'block';
-  $('#analysisProgress').textContent = 'Starting analysis...';
-  
-  try {
-    const response = await fetch(`${API_BASE}/api/analyze`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        video_path: sourceFile.name, // Note: backend needs actual file path
-        config: {
-          confidence: 0.1,
-          image_size: 960,
-          max_frames: 100,
-          calibration: 'C:/Users/aksha/football/outputs/test_calibration.json',
-          four_way_teams: true
-        }
-      })
-    });
-    
-    if (!response.ok) throw new Error(`API error: ${response.status}`);
-    
-    const job = await response.json();
-    currentAnalysisJob = job.job_id;
-    pollAnalysisJob(job.job_id);
-    
-  } catch (err) {
-    $('#modelState').textContent = `ANALYZE ERR · ${err.message}`;
-    $('#analyzeVideo').disabled = false;
-    $('#analysisProgress').style.display = 'none';
-  }
+  $('#analysisProgress').textContent = `${text}${note}`;
 }
 
-async function pollAnalysisJob(jobId) {
+// Only unfinished short runs are deleted: finished jobs keep their report and review decisions.
+async function cancelActiveJob() {
+  const run = liveRun; liveRun = null;
+  $('#analysisProgress').style.display = 'none';
+  if (!run?.jobId || run.done) return;
+  if (run.long && !window.confirm('Stop the long match analysis too? Choose Cancel to keep it running in the background.')) return;
+  try { await fetch(`${API_BASE}/api/jobs/${run.jobId}`, { method: 'DELETE' }); } catch {}
+}
+
+async function startBackendAnalysis(file, { calibration = null, startFrame = 0 } = {}) {
+  void cancelActiveJob();
+  reportPanel.reset();
+  showSidePanel('plays');
+  const run = { jobId: null, done: false, long: false, buffering: true, teams: {}, observations: new Map(), shot: null };
+  liveRun = run;
+  $('#analyzeVideo').disabled = true;
   try {
-    const response = await fetch(`${API_BASE}/api/jobs/${jobId}`);
-    if (!response.ok) throw new Error(`API error: ${response.status}`);
-    
-    const job = await response.json();
-    $('#analysisProgress').textContent = `${job.status.toUpperCase()} · ${job.progress.toFixed(1)}% · Frame ${job.current_frame}/${job.total_frames}`;
-    
-    if (job.status === 'completed') {
-      await loadAnalysisFromAPI(job.video_hash);
-      currentAnalysisJob = null;
-      if (analysisPollTimer) clearInterval(analysisPollTimer);
-    } else if (job.status === 'failed') {
-      $('#modelState').textContent = `ANALYSIS FAILED · ${job.error}`;
-      $('#analyzeVideo').disabled = false;
-      $('#analysisProgress').style.display = 'none';
-      if (analysisPollTimer) clearInterval(analysisPollTimer);
-    } else {
-      analysisPollTimer = setTimeout(() => pollAnalysisJob(jobId), 3000);
+    const health = await fetch(`${API_BASE}/api/health`, { cache: 'no-store' }).catch(() => null);
+    if (liveRun !== run) return;
+    if (!health?.ok) throw new Error('analysis server offline (run npm start)');
+    await waitForVideoMetadata(sourceVideo).catch(() => {});
+    if (liveRun !== run) return;
+    run.long = sourceVideo.duration > LONG_SECONDS;
+    setEngineStatus('UPLOADING CLIP…');
+    const page = new URLSearchParams(location.search);
+    const query = new URLSearchParams({ filename: file.name, startFrame: page.get('start') || String(startFrame), maxFrames: page.get('frames') || '500000' });
+    for (const key of ['model', 'confidence', 'imageSize', 'device']) if (page.get(key)) query.set(key, page.get(key));
+    if (calibration) query.set('calibration', JSON.stringify(calibration));
+    if (run.long) query.set('long', '1');
+    const created = await fetch(`${API_BASE}/api/jobs?${query}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+    const job = await created.json();
+    if (!created.ok) throw new Error(job.error || `server error ${created.status}`);
+    if (liveRun !== run) { void fetch(`${API_BASE}/api/jobs/${job.id}`, { method: 'DELETE' }); return; }
+    run.jobId = job.id;
+    setEngineStatus('STARTING MODEL…');
+    if (run.long) {
+      showSidePanel('report');
+      const report = await reportPanel.watch(job.id);
+      if (liveRun !== run) return;
+      run.done = true; $('#analyzeVideo').disabled = false;
+      if (!report) throw new Error('the long analysis did not finish (see the Match Report tab)');
+      await loadFinalFrames(run);
+      return;
     }
-  } catch (err) {
-    $('#modelState').textContent = `POLL ERR · ${err.message}`;
-    $('#analyzeVideo').disabled = false;
-    $('#analysisProgress').style.display = 'none';
-    if (analysisPollTimer) clearInterval(analysisPollTimer);
-  }
-}
-
-async function loadAnalysisFromAPI(videoHash) {
-  try {
-    $('#analysisProgress').textContent = 'Loading results...';
-    
-    const [metaResp, framesResp] = await Promise.all([
-      fetch(`${API_BASE}/api/analysis/${videoHash}/meta`),
-      fetch(`${API_BASE}/api/analysis/${videoHash}/frames?start=0&limit=1000`)
-    ]);
-    
-    if (!metaResp.ok) throw new Error(`Meta API error: ${metaResp.status}`);
-    if (!framesResp.ok) throw new Error(`Frames API error: ${framesResp.status}`);
-    
-    const meta = await metaResp.json();
-    const framesData = await framesResp.json();
-    
-    // Convert API format to UI format
-    const analysis = {
-      ...meta,
-      frames: framesData.frames
-    };
-    
-    // Validate and load
-    validateAnalysisMetadata(analysis);
-    if (analysis.source.filename !== sourceFile.name || analysis.source.sizeBytes !== sourceFile.size) {
-      throw new Error('Video filename/size mismatch with analysis.');
+    let cursor = 0;
+    for (;;) {
+      const response = await fetch(`${API_BASE}/api/jobs/${job.id}/frames?cursor=${cursor}`, { cache: 'no-store' });
+      const data = await response.json();
+      if (liveRun !== run) return;
+      if (!response.ok) throw new Error(data.error || `server error ${response.status}`);
+      cursor = data.cursor;
+      applyLiveUpdate(run, data);
+      const state = data.job.status;
+      if (state === 'failed' || state === 'cancelled') throw new Error((data.job.error || `job ${state}`).trim().split('\n').pop());
+      if (state === 'queued') setEngineStatus('WAITING · ANOTHER ANALYSIS IS RUNNING');
+      if (state === 'completed' && !data.frames.length) break;
+      if (!data.frames.length) await sleep(250);
     }
-    
-    analysisResults = analysis;
-    analysisIndex = null;
-    analysisBenchmark = null;
-    analysisFrameIndex = 0;
-    previousAnalysisFrame = null;
-    selectedTrackId = null;
-    editableAnalysisFrames = Array.isArray(analysis.frames) ? analysis.frames : null;
-    timelineEventsList = (Array.isArray(analysis.calibration?.shots) ? analysis.calibration.shots.slice(1).map((s) => ({ frameIndex: s.startFrame, label: `Shot ${s.id}` })) : []);
-    
-    populateVideoTrackSelector(analysis);
-    resetVideoTracks();
-    clearPositionBenchmarkSummary();
-    $('#modelState').textContent = `${analysis.processing.model} · ${analysis.frameCountProcessed}F`;
-    $('#clearVideo').disabled = false;
-    $('#analyzeVideo').disabled = false;
-    $('#analysisProgress').style.display = 'none';
-    
-    await loadIndexedAnalysisFrame(0);
-    void precomputeTelemetrySeries(analysis, null);
-    
+    finishLiveRun(run);
+    if (await reportPanel.watch(job.id) && liveRun === run) await loadFinalFrames(run);
   } catch (err) {
-    $('#modelState').textContent = `LOAD ERR · ${err.message}`;
+    if (liveRun !== run) return;
+    run.done = true;
+    setEngineStatus(`ANALYSIS FAILED · ${String(err.message).slice(0, 140)}`);
+    console.error('Touchline analysis failed:', err);
     $('#analyzeVideo').disabled = false;
-    $('#analysisProgress').style.display = 'none';
   }
 }
 
-$('#analyzeVideo').addEventListener('click', startAnalysis);
+// The report re-links IDs, assigns roles and marks shots; show those frames once it is ready.
+async function loadFinalFrames(run) {
+  const response = await fetch(`${API_BASE}/api/jobs/${run.jobId}/result`, { cache: 'no-store' });
+  if (!response.ok || liveRun !== run) return;
+  const blob = await response.blob();
+  let head = '';
+  for (let size = 1 << 20; !head.includes('\n') && head.length < blob.size; size *= 4) head = await blob.slice(0, size).text();
+  const metadata = JSON.parse(head.split('\n', 1)[0]).analysis;
+  const frames = [];
+  for await (const frame of streamNdjsonFrames(blob)) frames.push(frame);
+  if (liveRun !== run) return;
+  analysisResults = { ...metadata, frames, frameCountProcessed: frames.length };
+  analysisIndex = null; editableAnalysisFrames = frames;
+  timelineEventsList = frames.filter((f, i) => i && f.cameraShotId !== frames[i - 1].cameraShotId).map((f) => ({ frameIndex: f.frameIndex, label: 'Camera cut' }));
+  rebuildTracksAfterEdit(frames);
+  analysisFrameIndex = analysisFrameAtCurrentTime();
+  paintVideo(); drawVideoPitch();
+  void precomputeTelemetrySeries(analysisResults);
+  setEngineStatus(`DONE · ${frames.length} FRAMES · REPORT READY`);
+}
 
-// Enable analyze button when video is loaded
-// (already handled in handleLocalVideoSelect)
+function applyLiveUpdate(run, data) {
+  if (!data.meta) return;
+  if (!analysisResults) {
+    analysisResults = { ...data.meta, frames: [] };
+    editableAnalysisFrames = analysisResults.frames;
+    analysisFrameIndex = -1;
+  }
+  if (data.kits) analysisResults.kits = data.kits;
+  let relabelled = false;
+  for (const [id, team] of Object.entries(data.teams)) {
+    if (run.teams[id] === team) continue;
+    run.teams[id] = team;
+    relabelled = true;
+    for (const observation of run.observations.get(id) || []) observation.teamCluster = team;
+  }
+  for (const frame of data.frames) {
+    for (const observation of frame.observations) {
+      if (observation.class !== 'person') continue;
+      if (!run.observations.has(observation.id)) run.observations.set(observation.id, []);
+      run.observations.get(observation.id).push(observation);
+      observation.teamCluster = run.teams[observation.id] || observation.teamCluster;
+    }
+    if (run.shot && frame.cameraShotId !== run.shot) timelineEventsList.push({ frameIndex: frame.frameIndex, label: 'Camera cut' });
+    run.shot = frame.cameraShotId;
+    editableAnalysisFrames.push(frame);
+  }
+  analysisResults.frameCountProcessed = editableAnalysisFrames.length;
+  if (data.job.status === 'running' && editableAnalysisFrames.length) {
+    const speed = data.job.secondsPerFrame ? ` · ${Math.round(1 / data.job.secondsPerFrame)} FPS` : '';
+    setEngineStatus(`LIVE · ${editableAnalysisFrames.length}/${data.job.targetFrames || '?'} FRAMES${speed}`);
+  }
+  if (relabelled && sourceVideo.paused) { paintVideo(); drawVideoPitch(); }
+}
+
+function finishLiveRun(run) {
+  run.done = true;
+  $('#analyzeVideo').disabled = false;
+  analysisResults.tracks = Object.fromEntries([...run.observations.keys()].map((id) => [id, { teamCluster: run.teams[id] || 'unknown' }]));
+  populateVideoTrackSelector(analysisResults);
+  setEngineStatus(`DONE · ${analysisResults.frameCountProcessed} FRAMES ANALYSED`);
+  paintVideo(); drawVideoPitch();
+}
+
+// Pause when playback catches up with the analysis, resume once there is a short lead again.
+function steerLivePlayback() {
+  const run = liveRun;
+  if (!run || !analysisResults) return;
+  const { fps, startFrame = 0 } = analysisResults.source;
+  const ready = analysisResults.frameCountProcessed;
+  const at = Math.round(sourceVideo.currentTime * fps) - startFrame;
+  if (!run.done && !sourceVideo.paused && at >= ready - 1) { run.buffering = true; sourceVideo.pause(); }
+  else if (run.buffering && (run.done || ready - at > fps * 1.5)) { run.buffering = false; void sourceVideo.play().catch(() => {}); }
+}
+
+$('#analyzeVideo').addEventListener('click', () => handleLocalVideoSelect(sourceFile));
 
 async function ensureEditableFrames() {
   if (!analysisResults) throw new Error('Load an analysis first.');
@@ -2371,6 +2685,7 @@ $('#exportCsvBtn').addEventListener('click', async () => {
 // Dock controls, quick toggles & click-to-select
 $('#videoPlayBtn').addEventListener('click', () => {
   if (!sourceVideo.src) return;
+  if (liveRun) liveRun.buffering = false;
   if (sourceVideo.paused) void sourceVideo.play(); else sourceVideo.pause();
   $('#videoPlayBtn').textContent = sourceVideo.paused ? '▶' : 'Ⅱ';
 });
@@ -2380,7 +2695,7 @@ $('#sampleNextFrame').addEventListener('click', () => seekToFrame((analysisFrame
 const timelineBar = $('#videoTimelineBar');
 let scrubbing = false;
 function scrubAt(clientX) {
-  const total = analysisResults?.frameCountProcessed || referenceSample?.frameCount || 0;
+  const total = analysisResults?.targetFrames || analysisResults?.frameCountProcessed || referenceSample?.frameCount || 0;
   const r = timelineBar.getBoundingClientRect();
   const frac = Math.min(1, Math.max(0, (clientX - r.left) / r.width));
   if (total > 1) seekToFrame(Math.round(frac * (total - 1)));
@@ -2458,6 +2773,7 @@ overlay.addEventListener('click', (e) => {
   const r = overlay.getBoundingClientRect();
   const vx = ((e.clientX - r.left) / r.width) * overlay.width;
   const vy = ((e.clientY - r.top) / r.height) * overlay.height;
+  if (reportPanel.handleOverlayClick(vx, vy, sourceVideo.currentTime)) return;
   if (calibrationMode) {
     calibrationPoints.push([vx, vy]); paintVideo();
     if (calibrationPoints.length === 4) {
@@ -2491,8 +2807,8 @@ sourceVideo.addEventListener('timeupdate', () => { updateReferenceFrame(); if (s
 sourceVideo.addEventListener('loadedmetadata', () => { resizeVideoOverlay(); paintVideo(); updateReferenceFrame(); });
 window.addEventListener('resize', () => { resizeVideoOverlay(); paintVideo(); renderHoverTraceChart(); });
 
-// Auto-load real 15s 118575 match clip (falls back to bundled 20f demo) and play live
-void loadLive15sClip(true);
+// Start empty: analysis runs on the video you open. The bundled sample is one click away.
+resetAnalysisDisplay();
 </script>
 </body>
 </html>

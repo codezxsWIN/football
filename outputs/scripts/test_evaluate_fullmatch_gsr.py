@@ -4,13 +4,22 @@ import unittest
 from pathlib import Path
 
 from evaluate_fullmatch_gsr import evaluate, match_frame, sha256_file
+from test_validate_soccertrack_gsr import write_clip
 from validate_soccertrack_gsr import validate
 
 
-ROOT = Path(__file__).resolve().parents[1]
-VIDEO = ROOT / "data" / "video-demo" / "118575.f0-19.mp4"
 FRAME_COUNT = 20
 FIRST_IMAGE_ID = 3_000_001
+
+
+def setUpModule():
+    global VIDEO, _FOLDER
+    _FOLDER = tempfile.TemporaryDirectory()
+    VIDEO = write_clip(Path(_FOLDER.name) / "clip.avi", FRAME_COUNT)
+
+
+def tearDownModule():
+    _FOLDER.cleanup()
 
 
 def write_gsr(path: Path) -> None:

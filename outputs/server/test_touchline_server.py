@@ -32,7 +32,11 @@ STUB = textwrap.dedent('''
     n = 0 if mode == "zero" else min(a.max_frames or 30, 30)
     header = {"recordType": "metadata", "analysis": {"schema": "touchline-video-analysis-1.0", "frameCountProcessed": n, "stoppedAtCameraChange": "cut at 17" if mode == "cut" else None, "source": {"startFrame": a.start_frame}}}
     lines = [json.dumps(header)] + [json.dumps({"frameIndex": i, "sourceFrameIndex": a.start_frame + i, "observations": []}) for i in range(n)]
+    (out / "meta.json").write_text(json.dumps(header["analysis"]))
+    (out / "teams.json").write_text(json.dumps({"P0001": "team-a"}))
     for i in range(1, n + 1):
+        with (out / "frames.ndjson").open("a") as stream:
+            stream.write(lines[i] + "\\n")
         if i % 10 == 0:
             (out / "progress.json").write_text(json.dumps({"framesProcessed": i, "targetFrames": a.max_frames, "secondsPerFrame": 0.1, "estimatedRemainingSeconds": 1.0}))
             time.sleep(0.6)
@@ -142,6 +146,32 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(job["status"], "completed")
         self.assertTrue(any(0 < n < 30 for n in seen), f"never saw intermediate progress: {sorted(seen)}")
 
+    def test_frames_are_readable_while_the_job_is_still_running(self):
+        job_id = self.submit(query="startFrame=0&maxFrames=30")
+        cursor, indices, seen_while_running = 0, [], False
+        end = time.time() + 30
+        while time.time() < end:
+            _, data = self.request("GET", f"/api/jobs/{job_id}/frames?cursor={cursor}")
+            payload = json.loads(data)
+            cursor = payload["cursor"]
+            indices += [frame["frameIndex"] for frame in payload["frames"]]
+            seen_while_running |= payload["job"]["status"] == "running" and bool(payload["frames"])
+            if payload["job"]["status"] == "completed" and not payload["frames"]:
+                break
+            time.sleep(0.2)
+        self.assertTrue(seen_while_running)
+        self.assertEqual(indices, list(range(30)))
+        self.assertEqual(payload["teams"], {"P0001": "team-a"})
+        self.assertEqual(payload["meta"]["schema"], "touchline-video-analysis-1.0")
+
+    def test_half_written_frame_line_is_not_returned(self):
+        path = Path(self.tmp.name) / "partial.ndjson"
+        path.write_bytes(b'{"frameIndex":0}\n{"frameIn')
+        frames, cursor = touchline_server.read_frames(path, 0)
+        self.assertEqual(frames, [{"frameIndex": 0}])
+        path.write_bytes(b'{"frameIndex":0}\n{"frameIndex":1}\n')
+        self.assertEqual(touchline_server.read_frames(path, cursor)[0], [{"frameIndex": 1}])
+
     def test_result_before_completion_is_conflict(self):
         job_id = self.submit(mode="slow")
         status, _ = self.request("GET", f"/api/jobs/{job_id}/result")
@@ -176,6 +206,88 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(touchline_server.safe_filename("..\\..\\Windows\\clip (2).mp4"), "clip (2).mp4")
         with self.assertRaises(ValueError):
             touchline_server.safe_filename("notes.txt")
+
+
+REPORT_STUB = textwrap.dedent('''
+    import json, sys
+    from pathlib import Path
+    out = Path(sys.argv[1])
+    (out / "exports").mkdir(exist_ok=True)
+    (out / "exports" / "events.csv").write_text("id,type\\n")
+    (out / "report.json").write_text(json.dumps({"events": [{"id": "pass-3-team-a", "type": "pass", "team": "team-a", "frame": 3, "t_video": 0.1, "status": "candidate", "confidence": 0.4}]}))
+''')
+
+
+class ReportEndpointTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        (root / "stub_analyzer.py").write_text(STUB)
+        (root / "stub_report.py").write_text(REPORT_STUB)
+        self.clip = root / "clip.avi"
+        write_clip(self.clip)
+        self.jobs_dir = root / "jobs"
+        self.env = patch.dict(os.environ, {"TOUCHLINE_ANALYZER": str(root / "stub_analyzer.py"), "TOUCHLINE_REPORT": str(root / "stub_report.py"), "STUB_MODE": "ok"})
+        self.env.start()
+        self.start_server()
+
+    def start_server(self):
+        self.server = touchline_server.make_server("127.0.0.1", 0, self.jobs_dir)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.env.stop()
+        self.tmp.cleanup()
+
+    def request(self, method, path, body=None, headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=30)
+        conn.request(method, path, body=body, headers=headers or {})
+        response = conn.getresponse()
+        data = response.read()
+        conn.close()
+        return response.status, data
+
+    def finished_job(self):
+        status, data = self.request("POST", "/api/jobs?filename=clip.avi&startFrame=0&maxFrames=30", body=self.clip.read_bytes(), headers={"Content-Type": "application/octet-stream"})
+        self.assertEqual(status, 202, data)
+        job_id = json.loads(data)["id"]
+        end = time.time() + 60
+        while time.time() < end:
+            job = json.loads(self.request("GET", f"/api/jobs/{job_id}")[1])
+            if job.get("reportStatus") in ("done", "failed"):
+                self.assertEqual(job["reportStatus"], "done", job)
+                return job_id
+            time.sleep(0.2)
+        self.fail("report never finished")
+
+    def test_report_review_dataset_and_exports_survive_a_restart(self):
+        job_id = self.finished_job()
+        review = json.dumps({"eventId": "pass-3-team-a", "action": "dismiss", "reviewer": "me"})
+        status, data = self.request("POST", f"/api/jobs/{job_id}/review", body=review, headers={"Content-Type": "application/json"})
+        self.assertEqual(status, 200, data)
+        self.assertEqual(json.loads(data)["status"], "dismissed")
+        self.assertEqual(self.request("POST", f"/api/jobs/{job_id}/review", body=json.dumps({"eventId": "nope", "action": "confirm"}), headers={"Content-Type": "application/json"})[0], 400)
+        self.server.shutdown()
+        self.server.server_close()
+        self.start_server()
+        status, data = self.request("GET", f"/api/jobs/{job_id}/report")
+        self.assertEqual(status, 200, data)
+        report = json.loads(data)
+        self.assertEqual(report["events"][0]["status"], "dismissed")
+        self.assertEqual(report["exportFiles"], ["events.csv"])
+        status, data = self.request("GET", f"/api/jobs/{job_id}/dataset")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(data.splitlines()[0])["label"], "dismissed")
+        self.assertEqual(self.request("GET", f"/api/jobs/{job_id}/export/..%2Fjob.json")[0], 404)
+
+    def test_calibration_must_be_well_formed(self):
+        for bad in ("{}", '{"imagePoints": [[1, 2]], "pitchPointsMetres": [[0, 0]]}', '{"imagePoints": [[1,1],[2,1],[2,2],[1,2]], "landmarks": ["a","b","c","d"]}'):
+            with self.assertRaises(ValueError, msg=bad):
+                touchline_server.parse_calibration(bad)
+        good = touchline_server.parse_calibration(json.dumps({"imagePoints": [[1, 1], [2, 1], [2, 2], [1, 2]], "landmarks": ["corner-top-left", "corner-top-right", "corner-bottom-right", "corner-bottom-left"]}))
+        self.assertEqual(good["camera"], "fixed")
 
 
 if __name__ == "__main__":

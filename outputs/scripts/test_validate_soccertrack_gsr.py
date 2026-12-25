@@ -3,11 +3,29 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import cv2
+import numpy as np
+
 from validate_soccertrack_gsr import validate
 
 
-ROOT = Path(__file__).resolve().parents[1]
-VIDEO = ROOT / "data" / "video-demo" / "118575.f0-19.mp4"
+def write_clip(path: Path, frames: int = 20) -> Path:
+    """A blank 25 fps clip: these checks only need a frame count and rate, and no video is stored in the repository."""
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 25.0, (64, 36))
+    for _ in range(frames):
+        writer.write(np.zeros((36, 64, 3), np.uint8))
+    writer.release()
+    return path
+
+
+def setUpModule():
+    global VIDEO, _FOLDER
+    _FOLDER = tempfile.TemporaryDirectory()
+    VIDEO = write_clip(Path(_FOLDER.name) / "clip.avi")
+
+
+def tearDownModule():
+    _FOLDER.cleanup()
 
 
 def write_gsr(path: Path, image_count: int = 20, bad_frame: bool = False) -> None:

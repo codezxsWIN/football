@@ -100,14 +100,10 @@ export function drawBroadcastVideoOverlay(ctx, width, height, observations, metr
   }
 
   const kinematics = metrics?.playerKinematics || {};
+  const hasKinematics = Object.keys(kinematics).length > 0;
   let activeHighlight = highlightedTrackId;
-  if (!activeHighlight) {
-    const ids = Object.keys(kinematics);
-    if (ids.length) {
-      activeHighlight = ids.reduce((best, id) => ((kinematics[id]?.speedKmh || 0) > (kinematics[best]?.speedKmh || 0) ? id : best), ids[0]);
-    } else {
-      activeHighlight = list.find((d) => d.class !== 'ball' && d.class !== 'sports ball' && (d.id || d.trackId))?.id || null;
-    }
+  if (!activeHighlight && hasKinematics) {
+    activeHighlight = Object.keys(kinematics).reduce((best, id) => ((kinematics[id]?.speedKmh || 0) > (kinematics[best]?.speedKmh || 0) ? id : best));
   }
 
   // 0. Live on-camera running trail ribbon behind the selected player
@@ -226,13 +222,18 @@ export function drawBroadcastVideoOverlay(ctx, width, height, observations, metr
       ctx.restore();
     }
 
-    if (isSelected) {
+    // Uncalibrated clips have no speed pills, so tag each marked player with its track number.
+    if (showLabels && !hasKinematics && pid && !isSelected) {
       ctx.save();
-      ctx.strokeStyle = 'rgba(76, 227, 132, 0.72)';
-      ctx.lineWidth = Math.max(1.8, width / 780);
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, rx * 1.44, ry * 1.44, 0, 0, Math.PI * 2);
-      ctx.stroke();
+      ctx.font = `700 ${Math.max(11, Math.round(width / 130))}px "JetBrains Mono", monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(10, 12, 13, 0.9)';
+      ctx.fillStyle = palette.stroke;
+      const tag = det.displayName || pid.replace(/^P0*/, '');
+      ctx.strokeText(tag, cx, cy + ry + 2);
+      ctx.fillText(tag, cx, cy + ry + 2);
       ctx.restore();
     }
   }

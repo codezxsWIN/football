@@ -1,5 +1,14 @@
 # Ultralytics YOLO26 and YOLO11 use AGPL-3.0 by default; see README.md before distribution.
+# ultralytics (and its PyTorch) is only needed once, to download a model and convert it to OpenVINO.
+av>=14  # reads the soundtrack for whistles and crowd moments
 ultralytics==8.4.249
 opencv-python==4.12.0.88
 numpy==2.2.6
 lap==0.5.14
+# Match report: physical metrics, tables and PDF
+scipy>=1.14
+pyarrow>=17
+reportlab>=4
+# Optional: reading the broadcast clock, score and card banners
+rapidocr>=3
+onnxruntime>=1.19

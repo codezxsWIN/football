@@ -6,6 +6,7 @@ Run:  python server/touchline_server.py            (listens on http://127.0.0.1:
 POST   /api/jobs?filename=clip.mp4&startFrame=auto&maxFrames=250   body = the raw video bytes
 POST   /api/jobs   (JSON {"path": "...", ...})                     only with --allow-path
 GET    /api/jobs/<id>          status, real frame counts, ETA, error
+GET    /api/jobs/<id>/frames?cursor=0   frames analysed so far, while the job is still running
 GET    /api/jobs/<id>/result   analysis.ndjson (the format the UI imports)
 GET    /api/jobs/<id>/log      tail of the analyzer log
 DELETE /api/jobs/<id>          cancel and remove
@@ -44,7 +45,34 @@ PROGRESS_LINE = re.compile(r"Processed frame (\d+)/(\d+|\?)")
 
 
 def analyzer_path() -> Path:
-    return Path(os.environ.get("TOUCHLINE_ANALYZER", SCRIPTS / "analyze_video.py"))
+    return Path(os.environ.get("TOUCHLINE_ANALYZER", SCRIPTS / "analyze_live.py"))
+
+
+def analyzer_python() -> str:
+    """The project's vision environment when it exists, so `npm start` works without activating it."""
+    venv = ROOT / ".venv-vision" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    return os.environ.get("TOUCHLINE_PYTHON") or (str(venv) if venv.is_file() else sys.executable)
+
+
+def read_json(path: Path) -> dict | None:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def read_frames(path: Path, cursor: int, limit: int = 4_000_000) -> tuple[list[dict], int]:
+    """Complete frame records after byte offset `cursor`, and the offset to ask from next time."""
+    try:
+        with path.open("rb") as handle:
+            handle.seek(cursor)
+            chunk = handle.read(limit)
+    except OSError:
+        return [], cursor
+    end = chunk.rfind(b"\n")
+    if end < 0:
+        return [], cursor
+    return [json.loads(line) for line in chunk[:end].split(b"\n") if line.strip()], cursor + end + 1
 
 
 def safe_filename(name: str) -> str:
@@ -123,11 +151,30 @@ class JobManager:
         self.jobs: dict[str, Job] = {}
         self.queue: queue.Queue[Job | None] = queue.Queue()
         self.jobs_dir.mkdir(parents=True, exist_ok=True)
+        self._restore()
         self.worker = threading.Thread(target=self._work, name="touchline-worker", daemon=True)
         self.worker.start()
 
+    def _restore(self) -> None:
+        """Jobs survive a restart or reboot; unfinished ones are queued again (long matches resume by chunk)."""
+        for state_file in sorted(self.jobs_dir.glob("*/job.json"), key=lambda p: p.stat().st_mtime):
+            state = read_json(state_file)
+            videos = sorted((state_file.parent / "input").glob("*"))
+            video = videos[0] if videos else Path(str((state or {}).get("videoPath", "")))
+            if not state or not isinstance(state.get("options"), dict) or not video.is_file():
+                continue
+            job = Job(state_file.parent, video, state["options"])
+            job.state.update(state)
+            self.jobs[job.id] = job
+            if state.get("status") in ("queued", "running"):
+                job.update(status="queued", error=None, resumed=True)
+                self.queue.put(job)
+            elif state.get("reportStatus") == "running":
+                job.update(reportStatus="failed", reportError="The server stopped while building the report.")
+
     def create(self, video: Path, options: dict, job_dir: Path) -> Job:
         job = Job(job_dir, video, options)
+        job.state["videoPath"] = str(video)
         self.jobs[job.id] = job
         job.update()
         self.queue.put(job)
@@ -152,20 +199,54 @@ class JobManager:
 
     def build_command(self, job: Job, start_frame: int) -> list[str]:
         o = job.options
-        command = [
-            sys.executable, "-u", str(analyzer_path()), str(job.video),
-            "--output", str(job.output_dir), "--no-calibration", "--camera-mode", o["camera"],
+        analyzer_args = [
+            "--no-calibration", "--camera-mode", o["camera"],
             "--tracker", o["tracker"], "--model", o["model"], "--confidence", str(o["confidence"]),
-            "--image-size", str(o["imageSize"]), "--start-frame", str(start_frame), "--max-frames", str(o["maxFrames"]),
-            "--chunk-frames", str(o["chunkFrames"]), "--format", "ndjson",
+            "--image-size", str(o["imageSize"]), "--format", "ndjson",
         ]
+        if o.get("calibration"):
+            path = job.dir / "calibration.json"
+            if o["calibration"] == "panorama":
+                path = ROOT / "data" / "video-demo" / "reference-sample.json"
+            else:
+                path.write_text(json.dumps(o["calibration"]), encoding="utf-8")
+            analyzer_args += ["--calibration", str(path)]
         if o.get("device"):
-            command += ["--device", o["device"]]
+            analyzer_args += ["--device", o["device"]]
         if o.get("detectFps"):
-            command += ["--detect-fps", str(o["detectFps"])]
+            analyzer_args += ["--detect-fps", str(o["detectFps"])]
         if not o.get("annotated"):
-            command.append("--no-annotated-video")
-        return command
+            analyzer_args.append("--no-annotated-video")
+        if o.get("long") and "TOUCHLINE_ANALYZER" not in os.environ:
+            return [analyzer_python(), "-u", "-m", "touchline.longmatch", str(job.video), "--output", str(job.output_dir),
+                    "--chunk-seconds", str(o.get("chunkSeconds", 300)), "--start-frame", str(start_frame), "--max-frames", str(o["maxFrames"]),
+                    "--", *analyzer_args]
+        return [
+            analyzer_python(), "-u", str(analyzer_path()), str(job.video), "--output", str(job.output_dir),
+            "--start-frame", str(start_frame), "--max-frames", str(o["maxFrames"]), "--chunk-frames", str(o["chunkFrames"]), *analyzer_args,
+        ]
+
+    def build_report(self, job: Job) -> None:
+        """Identity, metrics, events and exports. The tracking result stays usable if this step fails."""
+        script = os.environ.get("TOUCHLINE_REPORT")
+        if "TOUCHLINE_ANALYZER" in os.environ and not script:
+            return
+        job.update(reportStatus="running")
+        command = [analyzer_python(), "-u", *([script] if script else ["-m", "touchline.report"]), str(job.output_dir), "--video", str(job.video)]
+        log_path = job.dir / "report.log"
+        with log_path.open("w", encoding="utf-8") as log:
+            job.process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, cwd=str(SCRIPTS), env=self._env(), stdin=subprocess.DEVNULL)
+            returncode = job.process.wait()
+        if job.cancelled:
+            job.update(reportStatus="cancelled")
+        elif returncode == 0 and (job.output_dir / "report.json").is_file():
+            job.update(reportStatus="done", reportError=None)
+        else:
+            job.update(reportStatus="failed", reportError=tail(log_path, 8))
+
+    @staticmethod
+    def _env() -> dict:
+        return {**os.environ, "TOUCHLINE_NONINTERACTIVE": "1", "PYTHONUNBUFFERED": "1", "PYTHONUTF8": "1"}
 
     def run_job(self, job: Job) -> None:
         job.update(status="running", startedAt=time.time())
@@ -184,11 +265,12 @@ class JobManager:
             return
         command = self.build_command(job, int(start_frame))
         log_path = job.dir / "run.log"
-        env = {**os.environ, "TOUCHLINE_NONINTERACTIVE": "1", "PYTHONUNBUFFERED": "1", "PYTHONUTF8": "1"}
+        env = self._env()
+        cwd = SCRIPTS if "-m" in command else ROOT
         with log_path.open("w", encoding="utf-8") as log:
             log.write("$ " + " ".join(command) + "\n")
             log.flush()
-            job.process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, cwd=str(ROOT), env=env, stdin=subprocess.DEVNULL)
+            job.process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL)
             if job.cancelled:  # cancel arrived between the check above and Popen
                 job.process.terminate()
             while job.process.poll() is None:
@@ -214,6 +296,7 @@ class JobManager:
             elif target and frames < target:
                 warnings.append(f"Video ended after {frames} of {target} requested frames.")
             job.update(status="completed", progress=100.0, warnings=warnings, error=None, **fields)
+            self.build_report(job)
 
     def _poll_progress(self, job: Job, log_path: Path) -> None:
         processed, target, spf, eta = None, job.state.get("targetFrames"), None, None
@@ -237,7 +320,10 @@ class JobManager:
         job.cancelled = True
         if job.process and job.process.poll() is None:
             try:
-                job.process.terminate()
+                if os.name == "nt":  # also ends the chunk analyzers a long match starts
+                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(job.process.pid)], capture_output=True, timeout=10)
+                else:
+                    job.process.terminate()
                 job.process.wait(timeout=10)
             except (OSError, subprocess.TimeoutExpired):
                 job.process.kill()
@@ -278,7 +364,7 @@ def parse_options(params: dict) -> dict:
     camera = params.get("camera", ["broadcast"])[0]
     if camera not in ("fixed", "broadcast"):
         raise ValueError("camera must be fixed or broadcast")
-    model = params.get("model", ["yolo26s.pt"])[0]
+    model = params.get("model", ["yolo26n.pt"])[0]
     if not re.fullmatch(r"[\w.\-/\\: ]{1,200}", model):
         raise ValueError("model contains unsupported characters")
     device = params.get("device", [""])[0]
@@ -288,10 +374,43 @@ def parse_options(params: dict) -> dict:
     return {
         "startFrame": start, "maxFrames": int_param(params, "maxFrames", 250, 1, 500_000),
         "tracker": tracker, "camera": camera, "model": model, "device": device or None,
-        "confidence": float_param(params, "confidence", 0.2, 0.01, 0.99), "imageSize": int_param(params, "imageSize", 1280, 320, 4096),
+        "confidence": float_param(params, "confidence", 0.15, 0.01, 0.99), "imageSize": int_param(params, "imageSize", 1280, 320, 4096),
         "chunkFrames": int_param(params, "chunkFrames", 25, 1, 5000), "detectFps": detect_fps or None,
         "annotated": params.get("annotated", ["0"])[0] in ("1", "true", "yes"),
+        "calibration": parse_calibration(params.get("calibration", [""])[0]),
+        "long": params.get("long", ["0"])[0] in ("1", "true", "yes"),
+        "chunkSeconds": int_param(params, "chunkSeconds", 300, 10, 1800),
     }
+
+
+def parse_calibration(text: str) -> dict | str | None:
+    """'', 'panorama', or JSON {imagePoints, landmarks | pitchPointsMetres, camera}."""
+    if not text:
+        return None
+    if text == "panorama":
+        return text
+    if len(text) > 8000:
+        raise ValueError("calibration is too large")
+    try:
+        data = json.loads(text)
+        points = data["imagePoints"]
+        targets = data.get("landmarks") or data["pitchPointsMetres"]
+        if not 4 <= len(points) <= 64 or len(targets) != len(points):
+            raise ValueError
+        [(float(u), float(v)) for u, v in points]
+        if "landmarks" in data:
+            from touchline.calibration_names import LANDMARK_NAMES
+
+            if not set(targets) <= LANDMARK_NAMES:
+                raise ValueError
+        else:
+            [(float(x), float(y)) for x, y in targets]
+    except (ValueError, KeyError, TypeError) as error:
+        raise ValueError("calibration needs 4+ imagePoints with matching landmarks or pitchPointsMetres") from error
+    camera = data.get("camera", "fixed")
+    if camera not in ("fixed", "moving"):
+        raise ValueError("calibration camera must be fixed or moving")
+    return {"imagePoints": points, **({"landmarks": targets} if "landmarks" in data else {"pitchPointsMetres": targets}), "camera": camera}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -344,6 +463,55 @@ class Handler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.NOT_FOUND, {"error": f"No job {job_id}"})
         return job
 
+    def _file(self, path: Path, content_type: str) -> None:
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(path.stat().st_size))
+        self.send_header("Content-Disposition", f'attachment; filename="{path.name}"')
+        self._cors()
+        self.end_headers()
+        with path.open("rb") as handle:
+            shutil.copyfileobj(handle, self.wfile, length=1024 * 1024)
+
+    def _report(self, job: Job) -> None:
+        report = read_json(job.output_dir / "report.json")
+        if report is None:
+            state = job.snapshot()
+            return self._json(HTTPStatus.CONFLICT, {"error": f"No report yet (report status: {state.get('reportStatus') or 'not started'}).", "reportError": state.get("reportError")})
+        from touchline.review import ReviewStore
+
+        report["events"] = ReviewStore(job.output_dir / "reviews.jsonl").apply(report.get("events", []))
+        exports = job.output_dir / "exports"
+        report["exportFiles"] = sorted(p.relative_to(exports).as_posix() for p in exports.rglob("*") if p.is_file()) if exports.is_dir() else []
+        self._json(HTTPStatus.OK, report)
+
+    def _export(self, job: Job, name: str) -> None:
+        exports = job.output_dir / "exports"
+        target = (exports / name).resolve()
+        if not re.fullmatch(r"[\w.\-]+(/[\w.\-]+)?", name) or not target.is_relative_to(exports.resolve()) or not target.is_file():
+            return self._json(HTTPStatus.NOT_FOUND, {"error": "No such export"})
+        reviews = job.output_dir / "reviews.jsonl"
+        if reviews.is_file() and reviews.stat().st_mtime > target.stat().st_mtime:  # include the latest review decisions
+            subprocess.run([analyzer_python(), "-m", "touchline.report", str(job.output_dir), "--exports-only"],
+                           cwd=str(SCRIPTS), env=self.manager._env(), stdin=subprocess.DEVNULL, capture_output=True, timeout=1800)
+        self._file(target, {".pdf": "application/pdf", ".csv": "text/csv", ".json": "application/json"}.get(target.suffix, "application/octet-stream"))
+
+    def _review(self, job: Job) -> None:
+        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            body = json.loads(self.rfile.read(min(length, 100_000)) or b"{}")
+            report = read_json(job.output_dir / "report.json") or {}
+            if not any(e.get("id") == body.get("eventId") for e in report.get("events", [])):
+                raise ValueError("Unknown eventId")
+            from touchline.review import ReviewStore
+
+            store = ReviewStore(job.output_dir / "reviews.jsonl")
+            store.decide(str(body["eventId"]), str(body.get("action")), body.get("changes"), str(body.get("reviewer") or "reviewer"), body.get("note"))
+        except (ValueError, KeyError, TypeError) as error:
+            return self._json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+        event = next(e for e in store.apply(report["events"]) if e["id"] == body["eventId"])
+        self._json(HTTPStatus.OK, event)
+
     # ---- verbs
     def do_OPTIONS(self):  # noqa: N802
         if not self._guard():
@@ -366,6 +534,20 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if len(parts) == 3:
                 return self._json(HTTPStatus.OK, job.snapshot())
+            if parts[3] == "report":
+                return self._report(job)
+            if parts[3] == "export" and len(parts) >= 5:
+                return self._export(job, "/".join(parts[4:]))
+            if parts[3] == "dataset":
+                report = read_json(job.output_dir / "report.json")
+                if report is None:
+                    return self._json(HTTPStatus.CONFLICT, {"error": "No report yet."})
+                from touchline.review import ReviewStore
+
+                store = ReviewStore(job.output_dir / "reviews.jsonl")
+                path = job.output_dir / "labelled_events.jsonl"
+                store.export_dataset(store.apply(report.get("events", [])), path)
+                return self._file(path, "application/x-ndjson")
             if parts[3] == "log":
                 body = tail(job.dir / "run.log", 200).encode("utf-8")
                 self.send_response(HTTPStatus.OK)
@@ -374,8 +556,22 @@ class Handler(BaseHTTPRequestHandler):
                 self._cors()
                 self.end_headers()
                 return self.wfile.write(body)
+            if parts[3] == "frames":
+                try:
+                    cursor = max(0, int(parse_qs(urlparse(self.path).query).get("cursor", ["0"])[0]))
+                except ValueError:
+                    return self._json(HTTPStatus.BAD_REQUEST, {"error": "cursor must be an integer"})
+                state = job.snapshot()  # taken before reading, so a finished status implies every frame is readable
+                frames, cursor = read_frames(job.output_dir / "frames.ndjson", cursor)
+                return self._json(HTTPStatus.OK, {
+                    "job": state, "frames": frames, "cursor": cursor,
+                    "meta": read_json(job.output_dir / "meta.json"),
+                    "teams": read_json(job.output_dir / "teams.json") or {},
+                    "kits": read_json(job.output_dir / "kits.json") or {},
+                })
             if parts[3] == "result":
-                result = job.output_dir / "analysis.ndjson"
+                final = job.output_dir / "analysis.final.ndjson"  # re-linked IDs and roles, once the report is built
+                result = final if job.snapshot().get("reportStatus") == "done" and final.is_file() else job.output_dir / "analysis.ndjson"
                 if job.snapshot()["status"] != "completed" or not result.is_file():
                     return self._json(HTTPStatus.CONFLICT, {"error": f"Job is {job.snapshot()['status']}; no result to download.", "job": job.snapshot()})
                 self.send_response(HTTPStatus.OK)
@@ -404,7 +600,13 @@ class Handler(BaseHTTPRequestHandler):
         if not self._guard():
             return
         url = urlparse(self.path)
-        if [p for p in url.path.split("/") if p] != ["api", "jobs"]:
+        parts = [p for p in url.path.split("/") if p]
+        if len(parts) == 4 and parts[:2] == ["api", "jobs"] and parts[3] == "review":
+            if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
+                return self._json(HTTPStatus.BAD_REQUEST, {"error": "Review decisions are sent as application/json."})
+            job = self._job(parts[2])
+            return self._review(job) if job else None
+        if parts != ["api", "jobs"]:
             return self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
         params = parse_qs(url.query)
         content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip()
