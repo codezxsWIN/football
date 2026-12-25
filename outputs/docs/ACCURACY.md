@@ -69,7 +69,14 @@ expect clearly worse results from video.
 - Fouls: contact, slowing down and stoppage alone never matched a labelled foul, so the report
   suggests fouls **only when a whistle is also heard**. Foul accuracy with whistles is not measured.
 
-## Synthetic benchmarks (unit tests)
+## Ball search experiments (SoccerTrack panorama, 2026-12-25)
+
+- Dense pitch search with the general-purpose detector at 480 px, 400 px and 240 px tiles (all enlarged to
+  640 px): the sightings that repeat are fixed objects (a bottle near (3760, 640) px and a spot near
+  (2800, 1000) px). No moving ball track was found. The static-object filter rejects these, so the
+  ball is not reported on wide panoramas.
+- Conclusion: the match ball is too small for this detector at panorama scale. Improving it needs a
+  ball-specific model trained on labelled ball footage, which is not available in this repository.
 
 **Pace** (`test_tl_pace.py`): a 5.0 m/s track reads 18.0 km/h and 50.00 m. With 0.5 m frame-to-frame
 noise, distance over 240 m is within 0.2%. A standing player with 0.5 m noise gains about 5 m per minute;
