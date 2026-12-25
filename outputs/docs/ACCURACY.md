@@ -12,28 +12,49 @@ python validate_metrica.py --data <folder with the six Metrica sample CSVs>
 python -m unittest discover -p "test_*.py"
 ```
 
-## Video pipeline: SoccerTrack v2, match 118575 panorama, first 60 s (1500 frames)
+## Video pipeline: SoccerTrack v2 panoramas
 
 Source: <https://huggingface.co/datasets/trackbench/soccertrack_v2> (CC BY 4.0). Player boxes are
 labelled; the ball, referees and teams are not. Team labels come from the 20 reference frames in
-`data/video-demo/reference-sample.json`. Settings were tuned on this match, so expect worse on others.
+`data/video-demo/reference-sample.json`. Settings were tuned on the first minute of match 118575, so
+match 117093 (never used for tuning, no calibration) is the better guide to other footage.
+
+Match 118575, first 60 s (1500 frames):
 
 | Measure | Value |
 |---|---|
-| Player detection recall / precision (IoU 0.5) | 0.81 / 0.83. Many "false positives" are people the labels omit (referees, staff) or loose boxes |
-| ID switches, before → after re-linking | 271 → 257 (22 players) |
-| IDF1, before → after re-linking | 0.44 → 0.58 |
-| Track IDs, before → after re-linking | 135 → 70 |
+| Player detection recall / precision (IoU 0.5) | 0.81 / 0.84. Many "false positives" are people the labels omit (referees, staff) or loose boxes |
+| ID switches, before → after re-linking | 177 → 175 (22 players) |
+| IDF1, before → after re-linking | 0.62 → 0.65 |
+| Track IDs, before → after re-linking | 73 → 53 |
 | Team (kit) accuracy | 85% (8% left "unknown", including goalkeepers) |
-| Position error vs labelled metres, median / p90 | 2.1 m / 3.4 m (20 frames; about 1.8 m of this is a fixed offset of this camera's bundled calibration) |
-| Box foot point vs labelled box, same calibration, median / p90 | 0.30 m / 0.98 m |
-| Running distance per player-minute, pipeline vs labelled boxes | 102.7 m vs 97.7 m (+5%) |
-| Top speed, pipeline vs labelled boxes | **36 vs 25 km/h** |
-| Sprints, pipeline vs labelled boxes | **2 vs 0** |
-| Speed of analysis | about 8–13 frames/s at 4096×1080 (the video is 25 fps); a 6000-frame run on a warm laptop fell to 4.7 |
+| Position error vs labelled metres, median / p90 | 2.2 m / 3.5 m (20 frames; about 1.8 m of this is a fixed offset of this camera's bundled calibration) |
+| Box foot point vs labelled box, same calibration, median / p90 | 0.30 m / 0.96 m |
+| Running distance per player-minute, pipeline vs labelled boxes | 100.4 m vs 97.7 m (+3%) |
+| Top speed, pipeline vs labelled boxes | **32 vs 25 km/h** |
+| Sprints, pipeline vs labelled boxes | 0 vs 0 |
+| Speed of analysis | about 7–13 frames/s at 4096×1080 (the video is 25 fps); a 6000-frame run on a warm laptop fell to 4.7 |
 
-The top speed and sprint errors come from track swaps and from far-side boxes a few pixels short, which
+Unseen match 117093, first 60 s, previous tracker → current tracker (whole pipeline):
+
+| Measure | Value |
+|---|---|
+| ID switches after re-linking | 290 → 297 |
+| IDF1 after re-linking | 0.43 → 0.56 |
+| Track IDs for 22 players | 105 → 77 |
+| Detection recall / precision | 0.87 / 0.65 → 0.86 / 0.75 |
+
+Tracker alone, replayed on saved detections over longer stretches (before re-linking): the rest of
+match 118575 (3 min) went from 530 to 437 switches, IDF1 0.35 → 0.46; match 117093 (2 min) from 557 to
+548 switches, IDF1 0.27 → 0.40. **IDs still change often**: per-player totals over a match are not
+reliable yet; team totals are steadier.
+
+The remaining top speed error comes from track swaps and from far-side boxes a few pixels short, which
 is several metres at that distance. Treat speed peaks and sprint counts from video as indicative only.
+
+On the handheld stands clip (no labels), the current tracker marks 12.9 players per frame against 14.2
+before, with 66 track IDs against 79. Detections scoring under 0.5 start a track there only after about
+0.4 s of consistent sightings (never on panoramas, where this mostly added people beside the pitch).
 
 ### Ball
 
@@ -41,7 +62,7 @@ is several metres at that distance. Treat speed peaks and sprint counts from vid
   Of 73 reported sightings (one every 25th frame with a ball) checked by eye by the assistant, 71 were the
   ball and 2 the assistant referee's flag. Very little is found in the first 70 s, where the ball is far
   from the camera and about 5 px wide. **Recall is not measured**: there is no labelled ball. The rules
-  below were tuned on this video.
+  below were tuned on this video. (This full run used the previous player tracker.)
   - Small search tiles (the far ball is only found when a crop is enlarged, not shrunk).
   - On a fixed camera, candidates that match a median background of the last minute are rejected (pitch
     markings, lettering); a new track must move or be next to a player; flag-sized blobs are rejected.
@@ -93,9 +114,10 @@ banner keyword), including 480×270 JPEG. Real broadcast fonts and overlays are 
 
 ## Long matches and resume
 
-A 30 s chunked run (10 s chunks) was killed during chunk 2 and restarted: chunk 1 was not redone, the
-750 frames are continuous, track IDs carry across both boundaries, and IDF1 (0.56) matched an
-uninterrupted run. A full 45-minute half has not been run end to end on video; at the measured speeds it
+A 30 s chunked run (10 s chunks) was killed during chunk 2 and restarted: chunk 1 was not redone and the
+750 frames were continuous. Each chunk warms up on the previous 4 s: IDF1 on that run is 0.66 against
+0.67 for a single pass, and 17–18 of 19 players keep their ID across each boundary. A full 45-minute half
+has not been run end to end on video; at the measured speeds it
 would take about 2–4 hours of analysis for a 4K panorama and 60–80 minutes for 1080p at 30 fps, plus the
 report. The report for a 4-minute panorama took 37 s; before unneeded scoreboard OCR was skipped it took
 291 s. Scoreboard reading is capped at 600 reads per video.

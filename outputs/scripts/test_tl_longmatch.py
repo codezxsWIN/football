@@ -88,6 +88,12 @@ class LongMatchTests(unittest.TestCase):
         self.assertEqual([e["frame"] % 25 for e in events], [3] * len(events))
         self.assertEqual(events[0]["players"], ["P00001", "P00002"])
 
+    def test_later_chunks_warm_up_on_the_previous_one(self):
+        chunks = longmatch.plan([self.video], chunk_seconds=3)
+        self.assertEqual([(c["start"], c["warmup"], c["keep"]) for c in chunks], [(0, 0, 30), (0, 30, 30), (30, 30, 30), (60, 30, 10)])
+        long_chunks = longmatch.plan([self.video], chunk_seconds=6)
+        self.assertEqual([(c["start"], c["warmup"], c["keep"]) for c in long_chunks], [(0, 0, 60), (20, 40, 40)])
+
 
 if __name__ == "__main__":
     unittest.main()

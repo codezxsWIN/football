@@ -218,7 +218,7 @@ def finalize(analysis: Path, out_dir: Path | None = None, *, video: Path | None 
     ]
     if match.calibrated:
         notes.append("Distances are estimates; top speeds and sprint counts from video are indicative only "
-                     "(on labelled test footage the top speed read 36 km/h against 25 km/h, see docs/ACCURACY.md).")
+                     "(on labelled test footage the top speed read 32 km/h against 25 km/h, see docs/ACCURACY.md).")
     if ball_stats["motionlessShare"] > 0.5:
         notes.append(f"{ball_stats['motionlessShare']:.0%} of ball sightings did not move: it may be a spare ball or a marking, not the match ball.")
     report = {

@@ -1,9 +1,9 @@
 """Long matches as resumable chunked jobs.
 
 Each half is processed in chunks by separate analyzer processes. Finished chunks are recorded in
-state.json, so a crash or reboot resumes at the first unfinished chunk. Chunks overlap by two
-seconds; track IDs are carried across the overlap and team colours come from the first chunk, so the
-merged analysis.ndjson is one continuous timeline.
+state.json, so a crash or reboot resumes at the first unfinished chunk. Each chunk warms up on the
+last seconds of the one before, track IDs are carried across and team colours come from the first
+chunk, so the merged analysis.ndjson is one continuous timeline.
 
     python -m touchline.longmatch first_half.mp4 [second_half.mp4] --output run1 -- --calibration c.json
 """
@@ -19,7 +19,7 @@ from pathlib import Path
 import numpy as np
 
 SCRIPTS = Path(__file__).resolve().parents[1]
-OVERLAP_SECONDS = 2.0
+WARMUP_SECONDS = 4.0
 
 
 def _video_info(video: Path) -> tuple[float, int]:
@@ -42,14 +42,18 @@ def _write(path: Path, payload: dict) -> None:
 
 
 def plan(videos: list[Path], chunk_seconds: float, max_frames: int = 0, start_frame: int = 0) -> list[dict]:
+    """Each chunk after the first also re-analyses the last seconds of the one before it. Those warm-up
+    frames are thrown away: they give the tracker a running start and link its ids to the previous chunk."""
     chunks = []
     for period, video in enumerate(videos, start=1):
         fps, total = _video_info(video)
         end = min(total, start_frame + max_frames) if max_frames else total
-        size, overlap = max(1, round(chunk_seconds * fps)), round(OVERLAP_SECONDS * fps)
+        size = max(1, round(chunk_seconds * fps))
         for begin in range(start_frame, end, size):
-            chunks.append({"index": len(chunks), "period": period, "video": str(video), "start": begin,
-                           "frames": min(size + overlap, end - begin), "keep": min(size, end - begin), "fps": fps})
+            warmup = min(round(WARMUP_SECONDS * fps), size, begin - start_frame)
+            keep = min(size, end - begin)
+            chunks.append({"index": len(chunks), "period": period, "video": str(video), "start": begin - warmup,
+                           "warmup": warmup, "keep": keep, "frames": warmup + keep, "fps": fps})
     return chunks
 
 
@@ -101,8 +105,9 @@ def merge(chunks: list[dict], directories: list[Path], output: Path) -> dict:
             previous = chunks[position_in_run - 1] if position_in_run else None
             continues = bool(tail) and previous is not None and previous["period"] == chunk["period"]
             if previous is not None and previous["period"] != chunk["period"]:
-                time_offset += (previous["start"] + previous["keep"]) / previous["fps"]  # one timeline across halves
-            carried = _match_ids(tail, records[: len(tail)]) if continues else {}
+                time_offset += (previous["start"] + previous["frames"]) / previous["fps"]  # one timeline across halves
+            warmup, keep = records[: chunk["warmup"]], records[chunk["warmup"]:]
+            carried = _match_ids(tail[-len(warmup):], warmup) if continues and warmup else {}
             local: dict[str, str] = {}
 
             def global_id(name: str) -> str:
@@ -115,7 +120,7 @@ def merge(chunks: list[dict], directories: list[Path], output: Path) -> dict:
                         local[name] = f"P{next_track:05d}"
                 return local[name]
 
-            for record in records:
+            for record in keep:
                 for observation in record["observations"]:
                     if observation["class"] == "person":
                         observation["id"] = global_id(observation["id"])
@@ -126,22 +131,23 @@ def merge(chunks: list[dict], directories: list[Path], output: Path) -> dict:
                 if track_id in local:
                     tracks.setdefault(local[track_id], info)
             # A shot that runs across the boundary keeps its number.
-            base = shot_count - 1 if continues else shot_count
-            keep = records[: chunk["keep"]]
+            shot = lambda record: int(str(record.get("cameraShotId", "shot-1")).split("-")[-1])
+            same_shot = continues and bool(warmup) and bool(keep) and shot(warmup[-1]) == shot(keep[0])
+            base = (shot_count - 1 if same_shot else shot_count) - (shot(keep[0]) - 1 if keep else 0)
             for index, record in enumerate(keep):
                 record["frameIndex"] = offset + index
-                number = int(str(record.get("cameraShotId", "shot-1")).split("-")[-1])
-                shot_count = max(shot_count, base + number)
-                record["cameraShotId"] = f"shot-{base + number}"
+                number = base + shot(record)
+                shot_count = max(shot_count, number)
+                record["cameraShotId"] = f"shot-{number}"
                 record["period"] = chunk["period"]
                 if time_offset:
                     record["timeSeconds"] += time_offset
                 for event in record.get("events", []):
-                    event["frame"] += offset
+                    event["frame"] += offset - len(warmup)
                     if "time" in event:
                         event["time"] += time_offset
                 handle.write(json.dumps(record, separators=(",", ":")) + "\n")
-            tail = records[chunk["keep"]:]
+            tail = keep[-round(WARMUP_SECONDS * chunk["fps"]):]
             offset += len(keep)
 
     merged_metadata.update(frameCountProcessed=offset, targetFrames=offset, tracks=tracks, durationProcessedSeconds=offset / merged_metadata["source"]["fps"],
@@ -161,7 +167,7 @@ def run(videos: list[Path], output: Path, *, chunk_seconds: float = 300.0, extra
     (output / "chunks").mkdir(parents=True, exist_ok=True)
     state_path = output / "state.json"
     signature = {"videos": [str(Path(v).resolve()) for v in videos], "sizes": [Path(v).stat().st_size for v in videos],
-                 "chunkSeconds": chunk_seconds, "args": extra or [], "maxFrames": max_frames, "startFrame": start_frame}
+                 "chunkSeconds": chunk_seconds, "warmupSeconds": WARMUP_SECONDS, "args": extra or [], "maxFrames": max_frames, "startFrame": start_frame}
     state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.is_file() else {}
     if state.get("signature") != signature:  # different inputs: start over rather than mix results
         state = {"signature": signature, "chunks": plan([Path(v).resolve() for v in videos], chunk_seconds, max_frames, start_frame), "done": []}

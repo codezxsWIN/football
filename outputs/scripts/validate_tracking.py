@@ -155,19 +155,23 @@ def main() -> int:
     parser.add_argument("--start", type=int, default=0)
     parser.add_argument("--frames", type=int, default=750)
     parser.add_argument("--reuse", action="store_true", help="reuse an existing analysis in --work")
+    parser.add_argument("--sequence", default="118575",
+                        help="match id; only 118575 has a calibration, so others report detection and identity only")
     parser.add_argument("extra", nargs="*", help="extra analyzer arguments after --")
     args = parser.parse_args()
     reference = ROOT / "data" / "video-demo" / "reference-sample.json"
+    calibrated = args.sequence == "118575"
     analysis = args.work / "analysis.ndjson"
     if not (args.reuse and analysis.is_file()):
-        command = [sys.executable, str(SCRIPTS / "analyze_live.py"), str(args.data / "videos" / "118575.mp4"), "--output", str(args.work),
-                   "--calibration", str(reference), "--start-frame", str(args.start), "--max-frames", str(args.frames), *args.extra]
+        command = [sys.executable, str(SCRIPTS / "analyze_live.py"), str(args.data / "videos" / f"{args.sequence}.mp4"), "--output", str(args.work),
+                   "--start-frame", str(args.start), "--max-frames", str(args.frames),
+                   *(["--calibration", str(reference)] if calibrated else []), *args.extra]
         subprocess.run(command, check=True)
     metadata, records = read_records(analysis)
-    calibration = Calibration.from_file(reference)
-    truth = load_truth(args.data / "annotations" / "boxes.parquet", "118575", args.start, len(records))
+    calibration = Calibration.from_file(reference) if calibrated else None
+    truth = load_truth(args.data / "annotations" / "boxes.parquet", args.sequence, args.start, len(records))
 
-    result = {"dataset": "SoccerTrack v2 match 118575 panorama (CC BY 4.0)", "frames": [args.start, args.start + len(records) - 1],
+    result = {"dataset": f"SoccerTrack v2 match {args.sequence} panorama (CC BY 4.0)", "frames": [args.start, args.start + len(records) - 1],
               "analyzerFps": metadata["processing"].get("decodeAndInferenceFramesPerSecond")}
     result["before"] = motmetrics.evaluate(truth, predictions(records))
     id_map, links = identity.relink(records, metadata.get("tracks"), metadata["source"]["fps"])
@@ -178,11 +182,12 @@ def main() -> int:
     classified = role_tools.classify(records, metadata.get("tracks"), metadata["source"]["fps"])
     role_tools.apply_roles(records, classified)
     result["roles"] = dict(Counter(v["role"] for v in classified.values()))
-    if args.start == 0:
-        teams = reference_teams(truth, reference, calibration)
-        result["team"] = {**team_accuracy(truth, records, teams), "labelledPlayers": len(teams)}
-        result["position"] = position_error(truth, records, reference, calibration)
-    result["pace"] = pace_comparison(truth, records, metadata, calibration)
+    if calibrated:
+        if args.start == 0:
+            teams = reference_teams(truth, reference, calibration)
+            result["team"] = {**team_accuracy(truth, records, teams), "labelledPlayers": len(teams)}
+            result["position"] = position_error(truth, records, reference, calibration)
+        result["pace"] = pace_comparison(truth, records, metadata, calibration)
     (args.work / "validation.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(result, indent=2))
     return 0

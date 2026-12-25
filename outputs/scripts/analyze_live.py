@@ -33,12 +33,12 @@ if str(SCRIPT_DIR) not in sys.path:
 from analyze_video import edge_fingerprint
 from audio_events import crowd_roars, loudness
 from ball_finder import BallFinder
-from openvino_detector import LightweightByteTracker
 from play_by_play import PlayByPlay
 from touchline.calibration import Calibration, pitch_zone
 from touchline.identity import split_team_changes
 from touchline.schema import PITCH_LENGTH, PITCH_WIDTH, TRACKABLE_SHOTS
 from touchline.shots import classify_frame
+from touchline.tracker import PlayerTracker
 
 PERSON, BALL = 0, 32
 CACHE = Path(os.environ.get("TOUCHLINE_CACHE") or Path.home() / ".cache" / "touchline")
@@ -348,11 +348,7 @@ class FrameMarker:
         self.play = PlayByPlay(fps)
         self.events: list[dict] = []
         self.pitch_box: tuple[int, int, int, int] | None = None
-        # Settings chosen on SoccerTrack 118575 labels (scripts/validate_tracking.py).
-        self.tracker = LightweightByteTracker(
-            high_thresh=max(0.25, confidence), match_iou=0.35, max_missed=max(10, round(fps)),
-            new_thresh=max(0.3, confidence), buffer=0.1, reach=2.0, colour_gap=20.0,
-        )
+        self.tracker = PlayerTracker(fps, high_score=max(0.25, confidence), new_score=max(0.5, confidence))
         self.teams = TeamClassifier(fixed=team_colours)
         self.recent_shirts: dict[str, deque] = defaultdict(lambda: deque(maxlen=15))
         self.shot = 1
@@ -434,7 +430,9 @@ class FrameMarker:
                     located[tuple(np.round(boxes[index], 1))] = found
         person_boxes, person_scores = boxes[people], scores[people]
         colours = [shirt_feature(frame, box) for box in person_boxes]
-        ids = self.tracker.update(person_boxes, classes[people], person_scores, shift=shift, colours=[None if c is None else weighted(c) for c in colours])
+        if width >= 2.2 * height:  # a fixed panorama sees many people beside the pitch: no weak starts
+            self.tracker.weak_score = self.tracker.new_score
+        ids = self.tracker.update(person_boxes, person_scores, shift=shift, colours=[None if c is None else weighted(c) for c in colours])
 
         observations = []
         for box, score, raw_id, colour in zip(person_boxes, person_scores, ids, colours):
