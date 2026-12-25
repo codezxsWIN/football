@@ -102,6 +102,41 @@ class BallFinderTests(unittest.TestCase):
         self.assertIsNotNone(self.choose((552, 495)))  # at his feet it can be the ball
 
 
+class PanoramaBallTests(unittest.TestCase):
+    """Far-side balls are a few pixels wide on a fixed wide camera, among marks, bottles and flags."""
+
+    def setUp(self):
+        self.finder = BallFinder(Path("."), (4096, 1080), 25, "CPU", _StubDetector)
+        self.people = np.array([[x, 120, x + 12, 160] for x in (2000, 2100, 2200)], np.float64)  # 40 px tall
+
+    def choose(self, x, y, size=5, **kwargs):
+        box = np.array([x - size / 2, y - size / 2, x + size / 2, y + size / 2])
+        return self.finder.choose([(box, 0.3)], self.people, **kwargs)
+
+    def test_a_still_spot_with_nobody_near_never_starts_a_track(self):
+        self.assertTrue(all(self.choose(3100, 295 + n % 2 * 0.5) is None for n in range(40)))
+
+    def test_a_moving_ball_is_tracked(self):
+        self.assertIsNone(self.choose(2400, 165))
+        self.assertIsNotNone(self.choose(2420, 165))
+
+    def test_a_flag_sized_blob_is_not_a_ball(self):
+        self.assertIsNone(self.choose(2050, 150, size=15))
+        self.assertIsNone(self.choose(2060, 150, size=15))
+
+    def test_what_is_always_in_the_picture_is_not_the_ball(self):
+        grass = np.full((1080, 4096, 3), (40, 110, 40), np.uint8)
+        grass[145:151, 2045:2051] = 255  # a painted mark beside a player
+        for frame in range(12 * 25):
+            self.choose(2048, 148, frame=grass)
+        self.assertIsNone(self.choose(2048, 148, frame=grass))
+        self.assertIsNone(self.choose(2048, 148, frame=grass))
+        rolled = np.full((1080, 4096, 3), (40, 110, 40), np.uint8)
+        rolled[145:151, 2145:2151] = 255  # a new white dot somewhere else
+        self.choose(2148, 148, frame=rolled)
+        self.assertIsNotNone(self.choose(2148, 148, frame=rolled))
+
+
 class CrowdTests(unittest.TestCase):
     def test_only_a_sustained_rise_is_a_roar(self):
         levels = np.full(120, -30.0)

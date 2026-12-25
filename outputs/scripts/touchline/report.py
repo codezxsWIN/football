@@ -13,11 +13,15 @@ import time
 from collections import Counter
 from pathlib import Path
 
+import numpy as np
+
 from . import ball as ball_tools
 from . import identity, roles as role_tools, shots
 from .schema import TEAMS, make_event, match_clock, match_from_records
 
 _SLIM = ("className", "imageGroundPoint")
+MAX_GRAPHICS_READS = 600  # about one read every 4.5 s over a half
+GRAPHICS_PROBES = 10
 
 
 def read_analysis(path: Path) -> tuple[dict, list[dict]]:
@@ -44,13 +48,23 @@ def _read_graphics(video: Path, records: list[dict], fps: float, team_names: dic
     if not reader.ensure_engine():
         return [None] * len(records), [], None, "Broadcast graphics not read: OCR engine unavailable."
     capture = cv2.VideoCapture(str(video))
-    step = max(1, round(sample_seconds * fps))
+    step = max(1, round(sample_seconds * fps), len(records) // MAX_GRAPHICS_READS)
     start = records[0].get("sourceFrameIndex", 0) if records else 0
     overlay: list = [None] * len(records)
-    for index in range(0, len(records), step):
+
+    def frame_at(index: int):
         capture.set(cv2.CAP_PROP_POS_FRAMES, start + index)
         ok, frame = capture.read()
-        if not ok:
+        return frame if ok else None
+
+    # Footage with no scoreboard at all (a training camera, a fan's phone) is not worth minutes of OCR.
+    probes = sorted({int(i) for i in np.linspace(0, len(records) - 1, GRAPHICS_PROBES)})
+    if not any(reader.overlay_present(frame).present for index in probes if (frame := frame_at(index)) is not None):
+        capture.release()
+        return overlay, [], None, "No scoreboard or match clock seen on screen, so broadcast graphics were not read."
+    for index in range(0, len(records), step):
+        frame = frame_at(index)
+        if frame is None:
             break
         reader.read(frame, records[index]["timeSeconds"])
         present = reader.overlay_present(frame)

@@ -30,15 +30,23 @@ labelled; the ball, referees and teams are not. Team labels come from the 20 ref
 | Running distance per player-minute, pipeline vs labelled boxes | 102.7 m vs 97.7 m (+5%) |
 | Top speed, pipeline vs labelled boxes | **36 vs 25 km/h** |
 | Sprints, pipeline vs labelled boxes | **2 vs 0** |
-| Speed of analysis | about 11–13 frames/s at 4096×1080 (the video is 25 fps) |
+| Speed of analysis | about 8–13 frames/s at 4096×1080 (the video is 25 fps); a 6000-frame run on a warm laptop fell to 4.7 |
 
 The top speed and sprint errors come from track swaps and from far-side boxes a few pixels short, which
 is several metres at that distance. Treat speed peaks and sprint counts from video as indicative only.
 
 ### Ball
 
-- **Wide panorama: the match ball is not found.** The general-purpose model (COCO `sports ball`) sees
-  only spare balls and a water bottle, even with 2× upscaled tiles. Motionless sightings are flagged.
+- **Wide panorama**, all 6000 frames: a ball is reported in 29% of frames (46% with flagged gap filling).
+  Of 73 reported sightings (one every 25th frame with a ball) checked by eye by the assistant, 71 were the
+  ball and 2 the assistant referee's flag. Very little is found in the first 70 s, where the ball is far
+  from the camera and about 5 px wide. **Recall is not measured**: there is no labelled ball. The rules
+  below were tuned on this video.
+  - Small search tiles (the far ball is only found when a crop is enlarged, not shrunk).
+  - On a fixed camera, candidates that match a median background of the last minute are rejected (pitch
+    markings, lettering); a new track must move or be next to a player; flag-sized blobs are rejected.
+  - An earlier version of this file said the ball could not be found on panoramas. That was wrong: the
+    search used for the claim skipped the far half of the pitch.
 - Broadcast-style fan footage (1080p, 17 s, France match): a ball is reported in 34% of frames (80% with
   flagged gap filling). In a sample of 22 sightings checked by eye by the assistant, 19 were the ball,
   2 the assistant referee's flag and 1 unclear. **Ball recall on broadcast footage is not measured**:
@@ -69,14 +77,7 @@ expect clearly worse results from video.
 - Fouls: contact, slowing down and stoppage alone never matched a labelled foul, so the report
   suggests fouls **only when a whistle is also heard**. Foul accuracy with whistles is not measured.
 
-## Ball search experiments (SoccerTrack panorama, 2026-12-25)
-
-- Dense pitch search with the general-purpose detector at 480 px, 400 px and 240 px tiles (all enlarged to
-  640 px): the sightings that repeat are fixed objects (a bottle near (3760, 640) px and a spot near
-  (2800, 1000) px). No moving ball track was found. The static-object filter rejects these, so the
-  ball is not reported on wide panoramas.
-- Conclusion: the match ball is too small for this detector at panorama scale. Improving it needs a
-  ball-specific model trained on labelled ball footage, which is not available in this repository.
+## Synthetic benchmarks (unit tests)
 
 **Pace** (`test_tl_pace.py`): a 5.0 m/s track reads 18.0 km/h and 50.00 m. With 0.5 m frame-to-frame
 noise, distance over 240 m is within 0.2%. A standing player with 0.5 m noise gains about 5 m per minute;
@@ -94,8 +95,10 @@ banner keyword), including 480×270 JPEG. Real broadcast fonts and overlays are 
 
 A 30 s chunked run (10 s chunks) was killed during chunk 2 and restarted: chunk 1 was not redone, the
 750 frames are continuous, track IDs carry across both boundaries, and IDF1 (0.56) matched an
-uninterrupted run. A full 45-minute half has not been run end to end on video; at the measured speed it
-would take about 1.5–2 hours for a 4K panorama and 60–80 minutes for 1080p at 30 fps, plus the report.
+uninterrupted run. A full 45-minute half has not been run end to end on video; at the measured speeds it
+would take about 2–4 hours of analysis for a 4K panorama and 60–80 minutes for 1080p at 30 fps, plus the
+report. The report for a 4-minute panorama took 37 s; before unneeded scoreboard OCR was skipped it took
+291 s. Scoreboard reading is capped at 600 reads per video.
 
 ## PyTorch
 
@@ -106,7 +109,7 @@ copy `~/.cache/touchline` from another computer.
 ## Not validated
 
 - Any match other than those above, and any Iris Xe machine.
-- Ball recall on broadcast video; anything involving the ball on wide panoramas.
+- Ball recall (no labelled ball anywhere); ball rules on any panorama other than the test one.
 - Goalkeeper, referee and staff labels (rules over kit colour and position; no labelled data).
 - Cards, substitutions, VAR, goals, shots and corners from video or graphics on real footage.
 - Foul suggestions with whistles; offside from video.

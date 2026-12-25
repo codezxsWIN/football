@@ -77,8 +77,9 @@ python -m touchline.report analyses/match --video first_half.mp4
 
 ## 6. What is not measured
 
-Read `docs/ACCURACY.md`. In short: the ball is often missed (not found at all on wide panoramas), so passes,
-possession and offside from video are weak; top speeds and sprint counts read high; goals, shots,
+Read `docs/ACCURACY.md`. In short: the ball is found in only about a third of frames (and a wide panorama
+misses it for long stretches when it is far from the camera), so passes, possession and offside from video
+are weak; top speeds and sprint counts read high; goals, shots,
 corners and cards are only picked up from broadcast graphics or an optional spotting model, neither
 tested on real footage; player names and shirt numbers are not read; track IDs can change when players
 are hidden or leave the frame.

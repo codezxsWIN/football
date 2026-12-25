@@ -459,7 +459,7 @@ class FrameMarker:
         if self.ball_finder:
             on_pitch = None if grass is None else lambda box: stands_on_grass(grass, box, scale)
             tracked = np.asarray([o["boxXYXY"] for o in observations], np.float64).reshape(-1, 4)  # faint non-people are left out
-            ball = self.ball_finder.choose(balls + (ball_candidates or []), tracked, shift, on_pitch, self._off_pitch if self.calibration else None)
+            ball = self.ball_finder.choose(balls + (ball_candidates or []), tracked, shift, on_pitch, self._off_pitch if self.calibration else None, frame)
         elif balls:
             ball = max(balls, key=lambda item: item[1])
         if ball:

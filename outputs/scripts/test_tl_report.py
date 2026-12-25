@@ -4,9 +4,11 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 try:
-    import numpy as np  # noqa: F401
+    import cv2
+    import numpy as np
     import lap  # noqa: F401
     import pyarrow  # noqa: F401
     import reportlab  # noqa: F401
@@ -67,6 +69,39 @@ class ReportTests(unittest.TestCase):
         ReviewStore(folder / "reviews.jsonl").decide(event["id"], "dismiss", None, "me", None)
         report.export_reviewed(folder)
         self.assertIn('"dismissed"', (folder / "exports" / "events.csv").read_text(encoding="utf-8"))
+
+    def test_footage_without_a_scoreboard_is_probed_not_read(self):
+        from touchline.events import graphics
+
+        calls = []
+
+        class NoBoard:
+            def __init__(self, names):
+                pass
+
+            def ensure_engine(self):
+                return True
+
+            def overlay_present(self, frame):
+                calls.append("probe")
+                return graphics.OverlayPresence(False, 0.7)
+
+            def read(self, frame, t):
+                calls.append("read")
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        video = Path(tmp.name) / "clip.avi"
+        writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"MJPG"), 25.0, (320, 180))
+        for _ in range(100):
+            writer.write(np.zeros((180, 320, 3), np.uint8))
+        writer.release()
+        with patch.object(graphics, "BroadcastGraphicsReader", NoBoard):
+            overlay, events, reader, note = report._read_graphics(video, records(100), 25.0, {}, 2.0)
+        self.assertEqual((events, reader, set(overlay)), ([], None, {None}))
+        self.assertIn("No scoreboard", note)
+        self.assertEqual(calls, ["probe"] * len(calls))
+        self.assertLessEqual(len(calls), report.GRAPHICS_PROBES)
 
     def test_without_calibration_metres_are_withheld_and_said_so(self):
         _, result = self.build(calibrated=False)
