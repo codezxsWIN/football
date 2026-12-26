@@ -21,7 +21,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from touchline import pace, shots, tactics
-from touchline.events import fouls, offside
+from touchline.events import fouls, offside, restarts
 from touchline.schema import Ball, Frame, Match, Player
 
 FPS = 25.0
@@ -118,6 +118,20 @@ def match_events(predicted: list[tuple], truth: list[tuple], tolerance: float) -
             "recall": round(recall, 3), "f1": round(2 * precision * recall / max(1e-9, precision + recall), 3)}
 
 
+def restart_scores(match: Match, events: list[dict], at) -> dict:
+    """Throw-ins, corners, shots and goals from the ball path against the labels (time only)."""
+    labelled = {
+        "throw_in": lambda e: e["Type"] == "SET PIECE" and e["Subtype"] == "THROW IN",
+        "corner": lambda e: e["Type"] == "SET PIECE" and e["Subtype"] == "CORNER KICK",
+        "shot": lambda e: e["Type"] == "SHOT",
+        "goal": lambda e: e["Type"] == "SHOT" and "GOAL" in (e["Subtype"] or "").split("-"),
+    }
+    found = restarts.detect_restarts(match)
+    return {kind: match_events([(e["t_video"], None) for e in found if e["type"] == kind],
+                               [(at(e["start"]), None) for e in events if is_kind(e)], 2.0 if kind == "shot" else 5.0)
+            for kind, is_kind in labelled.items()}
+
+
 def evaluate(folder: Path, game: int) -> dict:
     started = time.perf_counter()
     match = build_match(folder, game)
@@ -192,6 +206,7 @@ def evaluate(folder: Path, game: int) -> dict:
             "flagsOnDetectedPasses": len(flags_from_detected), "passesWithOnlyNonReceiversOffside": unplayed, "notJudged": len(skipped),
         },
         "foulsWithoutWhistle": match_events([(f["t_video"], None) for f in fouls_found], foul_truth, 3.0),
+        "restarts": restart_scores(match, events, at),
         "pace": {
             "fullMatchPlayers": len(full),
             "distanceKm": [round(min(p["distanceM"] for p in full) / 1000, 2), round(float(np.median([p["distanceM"] for p in full])) / 1000, 2),

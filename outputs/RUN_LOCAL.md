@@ -27,8 +27,9 @@ Opens the page on http://localhost:8000 and the analysis server on http://localh
    Goalkeeper and referee labels appear once the report is built.
 
 The first run downloads the official YOLO26 weights and converts them to OpenVINO (cached in
-`~/.cache/touchline`). It runs on the Intel GPU when present, otherwise on the CPU, which is slower than
-real time for HD video.
+`~/.cache/touchline`). If PyTorch is blocked, ready-made ONNX copies (checked by hash) are downloaded
+instead. It runs on the Intel GPU when present, otherwise on the CPU, which is slower than real time for
+HD video.
 
 Options go in the page URL: `?model=yolo26s.pt&imageSize=960&confidence=0.2&device=cpu&start=300&frames=500`
 (`model=yolo26s.pt` is more accurate and slower; a larger `imageSize` finds smaller players and is slower).
@@ -63,6 +64,10 @@ goalkeeper/referee labels.
   calibration is followed with optical flow until the next camera cut.
 - **Review**: every detected event is a *candidate*. Confirm (✓), dismiss (✗) or edit (✎) it. Decisions are
   saved on the server, applied to every export, and downloadable as a labelled dataset.
+- **Player names**: shirt numbers are read when players are large enough (candidates). Open *Player names*,
+  enter lines such as `A 10 Name` (team A or B, number, name) and press *Apply names*. From the command
+  line: `python -m touchline.report DIR --video V --roster roster.json`.
+- Click a player for speed bands, pitch zones, accelerations, fatigue trend and heatmap.
 - **Exports**: JSON, CSV, Parquet, kloppy (Metrica CSV), floodlight and a PDF report.
 - **Long matches**: videos over 10 minutes run as 5-minute chunks. Progress and time left are shown, and
   the job continues after a restart of the server or computer. Reopen finished reports from
@@ -77,17 +82,16 @@ python -m touchline.report analyses/match --video first_half.mp4
 
 ## 6. What is not measured
 
-Read `docs/ACCURACY.md`. In short: the ball is found in only about a third of frames (and a wide panorama
-misses it for long stretches when it is far from the camera), so passes, possession and offside from video
-are weak; top speeds and sprint counts read high; goals, shots,
-corners and cards are only picked up from broadcast graphics or an optional spotting model, neither
-tested on real footage; player names and shirt numbers are not read; track IDs can change when players
-are hidden or leave the frame.
+Read `docs/ACCURACY.md`. In short: the ball is often missed (especially far from the camera and on phone
+footage), so passes, possession, offside, shots and restarts from video are weak; top speeds and sprint
+counts read high; cards, substitutions and VAR come only from broadcast graphics, tested on composite
+clips, not real broadcasts; track IDs can change when players are hidden or leave the frame.
 
 ## 7. Machines where Windows blocks PyTorch
 
-Analysis and the report use OpenVINO and ONNX Runtime only. PyTorch is needed once, to convert the
-YOLO weights. Run one clip on another computer and copy its `~/.cache/touchline` folder over.
+Analysis and the report use OpenVINO and ONNX Runtime only. PyTorch is needed only to convert the YOLO
+weights; without it the pinned ONNX models are downloaded automatically. To work offline, copy
+`~/.cache/touchline` from another computer.
 
 ## 8. Offline analyzer from the command line
 
