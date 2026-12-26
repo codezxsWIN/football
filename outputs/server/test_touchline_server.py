@@ -214,7 +214,8 @@ REPORT_STUB = textwrap.dedent('''
     out = Path(sys.argv[1])
     (out / "exports").mkdir(exist_ok=True)
     (out / "exports" / "events.csv").write_text("id,type\\n")
-    (out / "report.json").write_text(json.dumps({"events": [{"id": "pass-3-team-a", "type": "pass", "team": "team-a", "frame": 3, "t_video": 0.1, "status": "candidate", "confidence": 0.4}]}))
+    (out / "report.json").write_text(json.dumps({"events": [{"id": "pass-3-team-a", "type": "pass", "team": "team-a", "frame": 3, "t_video": 0.1, "status": "candidate", "confidence": 0.4}],
+        "detection": {"jerseys": {"P1": {"number": "10", "confidence": 0.6}}}, "pace": {"players": [{"id": "P1", "team": "team-a"}]}}))
 ''')
 
 
@@ -281,6 +282,15 @@ class ReportEndpointTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(data.splitlines()[0])["label"], "dismissed")
         self.assertEqual(self.request("GET", f"/api/jobs/{job_id}/export/..%2Fjob.json")[0], 404)
+
+    def test_roster_names_players_by_shirt_number(self):
+        job_id = self.finished_job()
+        headers = {"Content-Type": "application/json"}
+        self.assertEqual(self.request("POST", f"/api/jobs/{job_id}/roster", body=json.dumps({"team-z": {}}), headers=headers)[0], 400)
+        status, data = self.request("POST", f"/api/jobs/{job_id}/roster", body=json.dumps({"team-a": {"10": "Sam"}}), headers=headers)
+        self.assertEqual(status, 200, data)
+        player = json.loads(self.request("GET", f"/api/jobs/{job_id}/report")[1])["pace"]["players"][0]
+        self.assertEqual((player["jerseyNumber"], player["name"]), ("10", "Sam"))
 
     def test_calibration_must_be_well_formed(self):
         for bad in ("{}", '{"imagePoints": [[1, 2]], "pitchPointsMetres": [[0, 0]]}', '{"imagePoints": [[1,1],[2,1],[2,2],[1,2]], "landmarks": ["a","b","c","d"]}'):

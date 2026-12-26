@@ -33,13 +33,93 @@ export function calibrationPayload(points, camera) {
 export function paceRows(report, minimumMinutes = 0.1) {
   return (report?.pace?.players || [])
     .filter((p) => (p.overall?.minutes || 0) >= minimumMinutes)
-    .map((p) => ({ id: p.id, team: p.team, role: p.role, ...p.overall }))
+    .map((p) => ({ id: p.id, team: p.team, role: p.role, name: p.name, jerseyNumber: p.jerseyNumber, ...p.overall }))
     .sort((a, b) => b.distanceM - a.distanceM);
 }
 
 export const distanceText = (metres) => (metres >= 1000 ? `${(metres / 1000).toFixed(2)} km` : `${Math.round(metres || 0)} m`);
 
 const show = (value, digits = 0, unit = '') => (value == null || Number.isNaN(value) ? '–' : `${Number(value).toFixed(digits)}${unit}`);
+
+/** Name, shirt number (a candidate) and track id, whichever are known. */
+export function playerLabel(player) {
+  const number = player.jerseyNumber ? `#${player.jerseyNumber}` : '';
+  const who = [number, player.name].filter(Boolean).join(' ');
+  return who ? `${who} (${player.id})` : player.id;
+}
+
+/** Lines like "A 10 Messi" or "B 7 Name" -> {"team-a": {"10": "Messi"}, ...}; bad lines are reported. */
+export function parseRoster(text) {
+  const roster = {}, bad = [];
+  for (const line of String(text || '').split('\n').map((l) => l.trim()).filter(Boolean)) {
+    const match = /^([ab])[\s,:]+(\d{1,2})[\s,:=]+(.{1,60})$/i.exec(line);
+    if (!match || Number(match[2]) < 1) { bad.push(line); continue; }
+    const team = `team-${match[1].toLowerCase()}`;
+    (roster[team] ||= {})[String(Number(match[2]))] = match[3].trim();
+  }
+  return { roster, bad };
+}
+
+const BANDS = [['standing', 'Standing'], ['walking', 'Walking'], ['jogging', 'Jogging'], ['running', 'Running'], ['highSpeed', 'High speed'], ['sprinting', 'Sprinting']];
+const ZONES = [['defensive', 'Defensive third'], ['middle', 'Middle third'], ['attacking', 'Attacking third']];
+const blockLabel = (b) => `H${b.period} ${b.startMinute}′`;
+
+/** Everything measured for one player, ready to draw. */
+export function playerDetail(player) {
+  const s = player?.overall || {};
+  const bars = (keys, values, format) => {
+    const total = keys.reduce((sum, [key]) => sum + (values?.[key] || 0), 0);
+    return keys.map(([key, label]) => ({ label, text: format(values?.[key]), share: total ? (values?.[key] || 0) / total : 0 }));
+  };
+  const heat = player?.heatmap?.seconds || [];
+  const peak = Math.max(0, ...heat.flat());
+  const fatigue = player?.fatigue || {};
+  return {
+    facts: [
+      ['Distance', s.distanceM == null ? '–' : `${distanceText(s.distanceM)} ± ${show(s.distanceSigmaM)} m`],
+      ['Top speed', show(s.topSpeedKmh, 1, ' km/h')], ['Mean speed', show(s.meanSpeedKmh, 1, ' km/h')],
+      ['High-speed running', show(s.hsrDistanceM, 0, ' m')], ['Sprints', `${show(s.sprints)} (${show(s.sprintDistanceM, 0, ' m')})`],
+      ['Accelerations ≥3 m/s²', show(s.accelerations)], ['Decelerations ≥3 m/s²', show(s.decelerations)],
+      ['Tracked', `${show(s.minutes, 1, ' min')} · ${show(s.coverage == null ? null : s.coverage * 100, 0, '%')} of the video`],
+      ['Confidence', s.confidence == null ? '–' : `${confidenceLabel(s.confidence)} (${s.confidence.toFixed(2)})`],
+    ],
+    bands: bars(BANDS, s.speedBandsSeconds, (v) => show(v, 0, ' s')),
+    zones: bars(ZONES, s.zoneDistanceM, (v) => show(v, 0, ' m')),
+    blocks: (player?.blocks || []).map((b) => ({ label: blockLabel(b), ...b.stats })),
+    fatigue: fatigue.trendPercentPer15Min == null ? (fatigue.note || 'No trend.')
+      : `High-speed running changes ${show(fatigue.trendPercentPer15Min, 0, '%')} per 15 min (confidence ${show(fatigue.confidence, 2)}). ${fatigue.note || ''}`,
+    heat: peak > 0 ? heat.map((row) => row.map((v) => v / peak)) : null,
+  };
+}
+
+export function teamBlockRows(report) {
+  const blocks = report?.pace?.teamBlocks || {};
+  return ['team-a', 'team-b'].flatMap((team) => (blocks[team] || [])
+    .filter((b) => b.stats?.minutes > 0)
+    .map((b) => ({ team, label: blockLabel(b), ...b.stats })));
+}
+
+function drawHeatmap(canvas, heat) {
+  const context = canvas.getContext('2d'), { width, height } = canvas;
+  context.fillStyle = '#0f3a22';
+  context.fillRect(0, 0, width, height);
+  const rows = heat.length, columns = heat[0].length;
+  heat.forEach((row, r) => row.forEach((value, c) => {
+    if (!value) return;
+    context.fillStyle = `rgba(245, 166, 35, ${0.15 + 0.85 * value})`;
+    // Row 0 is y = 0, the near touchline, which sits at the bottom.
+    context.fillRect((c * width) / columns, height - ((r + 1) * height) / rows, width / columns + 1, height / rows + 1);
+  }));
+  context.strokeStyle = 'rgba(255,255,255,0.6)';
+  context.strokeRect(1, 1, width - 2, height - 2);
+  context.beginPath();
+  context.moveTo(width / 2, 0); context.lineTo(width / 2, height);
+  context.moveTo(width / 2 + height * 0.135, height / 2); context.arc(width / 2, height / 2, height * 0.135, 0, 2 * Math.PI);
+  const boxW = (width * 16.5) / 105, boxH = (height * 40.3) / 68;
+  context.rect(0, (height - boxH) / 2, boxW, boxH);
+  context.rect(width - boxW, (height - boxH) / 2, boxW, boxH);
+  context.stroke();
+}
 
 export function metricRows(report) {
   const t = report?.tactics;
@@ -92,6 +172,22 @@ export function createReportPanel({ host, apiBase, onSeek, onSelectTrack, onReca
   const runButton = el('button', { type: 'button', className: 'btn btn-sm btn-accent', textContent: 'Re-analyse with pitch', disabled: true });
   const calibration = el('details', { className: 'rp-sec' }, el('summary', { textContent: 'Pitch calibration (needed for km, speeds, offside)' }),
     el('div', { className: 'rp-row' }, startButton, camera), el('div', { className: 'rp-row' }, landmark), pointList, el('div', { className: 'rp-row' }, runButton));
+
+  const rosterText = el('textarea', { rows: 4, className: 'sel rp-roster', placeholder: 'One player per line: team, shirt number, name\nA 10 Lionel Messi\nB 7 Name' });
+  const rosterSave = el('button', { type: 'button', className: 'btn btn-sm', textContent: 'Apply names' });
+  const rosterNote = el('div', { className: 'pop-note' });
+  rosterSave.addEventListener('click', async () => {
+    const { roster, bad } = parseRoster(rosterText.value);
+    try {
+      await api(`/api/jobs/${state.jobId}/roster`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(roster) });
+      state.report = await api(`/api/jobs/${state.jobId}/report`);
+      render();
+      const named = (state.report.pace?.players || []).filter((p) => p.name).length;
+      rosterNote.textContent = `${named} tracked players named.${bad.length ? ` Skipped: ${bad.join('; ')}` : ''}`;
+    } catch (err) { rosterNote.textContent = `Names not saved: ${err.message}`; }
+  });
+  const rosterBox = el('details', { className: 'rp-sec' }, el('summary', { textContent: 'Player names (matched by shirt number)' }),
+    rosterText, el('div', { className: 'rp-row' }, rosterSave), rosterNote);
 
   const history = el('select', { className: 'sel', title: 'Reopen an earlier report; review decisions are kept.' });
   const historyRow = el('div', { className: 'rp-row' }, history);
@@ -190,21 +286,48 @@ export function createReportPanel({ host, apiBase, onSeek, onSelectTrack, onReca
 
   const section = (title, ...children) => el('details', { className: 'rp-sec', open: true }, el('summary', { textContent: title }), ...children);
 
+  const table = (headers, rows) => el('table', { className: 'rp-table' }, el('tr', {}, ...headers.map((h) => el('th', { textContent: h }))), ...rows);
+  const cells = (values) => values.map((t) => el('td', { textContent: t }));
+  const blockCells = (b) => [b.label, b.distanceM == null ? '–' : distanceText(b.distanceM), show(b.hsrDistanceM), show(b.sprints), show(b.accelerations), show(b.decelerations), confidenceLabel(b.confidence || 0)];
+  const BLOCK_HEADERS = ['Block', 'Distance', 'HSR m', 'Sprints', 'Acc', 'Dec', 'Conf.'];
+
+  function detailView(player) {
+    const detail = playerDetail(player);
+    const bars = (items) => items.map((item) => el('div', { className: 'rp-bar' }, el('span', { textContent: item.label }),
+      el('i', { style: `width:${Math.round(item.share * 100)}%` }), el('span', { textContent: item.text })));
+    const canvas = el('canvas', { width: 420, height: 272 });
+    const view = el('div', { className: 'rp-detail' }, el('h4', { textContent: `${playerLabel(player)}${player.role === 'goalkeeper' ? ' · goalkeeper' : ''}` }),
+      table(['Measure', 'Value'], detail.facts.map((row) => el('tr', {}, ...cells(row)))),
+      el('h4', { textContent: 'Time in speed bands' }), ...bars(detail.bands),
+      el('h4', { textContent: 'Distance by pitch zone (attacking →)' }), ...bars(detail.zones),
+      el('h4', { textContent: '15-minute blocks' }), table(BLOCK_HEADERS, detail.blocks.map((b) => el('tr', {}, ...cells(blockCells(b))))),
+      el('h4', { textContent: 'Fatigue trend' }), el('div', { className: 'pop-note', textContent: detail.fatigue }),
+      el('h4', { textContent: 'Heatmap (team attacks →)' }), detail.heat ? canvas : el('div', { className: 'pop-note', textContent: 'No positions.' }));
+    if (detail.heat) drawHeatmap(canvas, detail.heat);
+    return view;
+  }
+
   function render() {
     const report = state.report;
     const names = report.match?.teams || {};
     status.textContent = `${clock(report.match?.durationSeconds || 0)} analysed · ${report.match?.calibrated ? 'pitch calibrated' : 'no pitch calibration'} · every number is an estimate`;
 
     const players = paceRows(report).slice(0, 30);
+    const detail = el('div');
+    const byId = new Map((report.pace?.players || []).map((p) => [p.id, p]));
     const pace = players.length
-      ? el('table', { className: 'rp-table' }, el('tr', {}, ...['Player', 'Distance', 'Top km/h', 'Sprints', 'Conf.'].map((h) => el('th', { textContent: h }))),
-        ...players.map((p) => {
-          const row = el('tr', { className: p.team || '', title: `${p.minutes.toFixed(1)} min tracked · high-speed ${show(p.hsrDistanceM)} m · ± ${show(p.distanceSigmaM)} m` },
-            ...[`${p.id}${p.role && p.role !== 'player' ? ` (${p.role})` : ''}`, distanceText(p.distanceM), show(p.topSpeedKmh, 1), String(p.sprints), confidenceLabel(p.confidence)].map((t) => el('td', { textContent: t })));
-          row.addEventListener('click', () => onSelectTrack?.(p.id));
+      ? el('div', {}, el('div', { className: 'pop-note', textContent: 'Click a player for speed bands, zones, fatigue and heatmap.' }),
+        table(['Player', 'Distance', 'Top km/h', 'HSR m', 'Sprints', 'Acc', 'Dec', 'Conf.'], players.map((p) => {
+          const row = el('tr', { className: p.team || '', title: `${p.minutes.toFixed(1)} min tracked · ± ${show(p.distanceSigmaM)} m` },
+            ...cells([`${playerLabel(p)}${p.role && p.role !== 'player' ? ` · ${p.role}` : ''}`, distanceText(p.distanceM), show(p.topSpeedKmh, 1), show(p.hsrDistanceM), show(p.sprints), show(p.accelerations), show(p.decelerations), confidenceLabel(p.confidence)]));
+          row.addEventListener('click', () => { onSelectTrack?.(p.id); detail.replaceChildren(detailView(byId.get(p.id))); });
           return row;
-        }))
+        })), detail)
       : el('div', { className: 'pop-note', textContent: report.pace?.reason || 'No metric data.' });
+    const teamBlocks = teamBlockRows(report);
+    const teamPace = teamBlocks.length
+      ? table(['Team', ...BLOCK_HEADERS], teamBlocks.map((b) => el('tr', { className: b.team }, ...cells([names[b.team] || b.team, ...blockCells(b)]))))
+      : null;
 
     const metrics = metricRows(report);
     const tactics = metrics.length
@@ -237,7 +360,7 @@ export function createReportPanel({ host, apiBase, onSeek, onSelectTrack, onReca
       link(`${apiBase}/api/jobs/${state.jobId}/dataset`, 'labelled dataset'));
 
     body.replaceChildren(
-      section('Physical (per player)', pace), section('Tactics', tactics),
+      section('Physical (per player)', pace), rosterBox, ...(teamPace ? [section('Physical (per team, 15 minutes)', teamPace)] : []), section('Tactics', tactics),
       section(`Events to review (${events.length})`, list), section('Downloads', downloads),
       section('What not to trust', el('ul', { className: 'rp-notes' }, ...(report.uncertainty || []).map((t) => el('li', { textContent: t })))),
     );

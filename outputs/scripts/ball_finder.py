@@ -99,7 +99,7 @@ class BallFinder:
         candidates = []
         for request, x, y, scale in jobs:
             request.wait()
-            boxes, classes, scores = self.detector.decode(request.get_output_tensor(0).data, 2.0, 0.08)
+            boxes, classes, scores = self.detector.decode(self.detector.output(request), 2.0, 0.08)
             for box, kind, score in zip(boxes, classes, scores):
                 if kind == BALL:
                     candidates.append((box * scale + [x, y, x, y], float(score)))

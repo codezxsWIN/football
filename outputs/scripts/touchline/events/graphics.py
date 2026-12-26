@@ -355,6 +355,16 @@ class BroadcastGraphicsReader:
                 hits.add(team)
         return hits.pop() if len(hits) == 1 else None
 
+    def _board_codes(self) -> dict[str, str]:
+        """Three-letter codes on the scoreboard mapped to teams, for banners that only give the code."""
+        codes: dict[str, str] = {}
+        for read in self._sorted_reads():
+            labels = read["labels"]
+            for side in (0, 1):
+                if labels[side] and (team := self._team_for_side(side, labels)):
+                    codes[labels[side].upper()] = team
+        return codes
+
     # ------------------------------------------------------------------ interpretation
     def _sorted_reads(self) -> list[dict]:
         return sorted(self._reads, key=lambda r: r["t"])
@@ -475,6 +485,10 @@ class BroadcastGraphicsReader:
                 if banner in ("yellow_card", "red_card", "offside"):
                     evidence["lookbackS"] = GRAPHIC_DELAY_S  # these graphics follow the action
                 team = next((i["team"] for i in infos if i["team"]), None)
+                if team is None:
+                    codes = self._board_codes()
+                    named = {codes[w] for i in infos for w in re.findall(r"[A-Z]+", i["text"].upper()) if w in codes}
+                    team = named.pop() if len(named) == 1 else None
                 if banner == "goal":
                     scored = [e for e in events if e["type"] == "goal" and abs(e["t_video"] - t) <= SCORE_LOOKBACK_S
                               and (team is None or e["team"] in (None, team))]

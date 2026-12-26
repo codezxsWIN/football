@@ -156,8 +156,8 @@ class ExportTests(unittest.TestCase):
         self.assertTrue(np.isnan(data["ball_p1"][7]).all())
         self.assertAlmostEqual(float(data["team-a_p1_confidence"][0, 0]), 0.9, places=6)
         self.assertEqual(meta["framerate"], 25.0)
-        self.assertFalse(meta["verifiedWithFloodlight"])
-        self.assertIn("Not verified", (self.out / "floodlight_README.md").read_text(encoding="utf-8"))
+        self.assertEqual(meta["verifiedWithFloodlight"], "1.2.0")
+        self.assertIn("floodlight 1.2.0", (self.out / "floodlight_README.md").read_text(encoding="utf-8"))
 
     def test_uncalibrated_and_missing_sections(self):
         match = make_match(calibrated=False)
@@ -173,6 +173,15 @@ class ExportTests(unittest.TestCase):
         self.assertTrue(pdf.startswith(b"%PDF"))
         for text in (b"Pace metrics unavailable: no calibration", b"Tactical summary unavailable",
                      b"Event timeline unavailable", b"Not calibrated", b"Not validated"):
+            self.assertIn(text, pdf)
+
+    def test_pdf_shows_intensity_blocks_and_heatmap(self):
+        match = make_match()
+        report = make_report(match)
+        report["pace"]["players"][0]["heatmap"] = {"cellMetres": 5, "seconds": [[0.0, 3.0], [1.0, 0.0]]}
+        report["pace"]["teamBlocks"] = {"team-a": [{"period": 1, "startMinute": 0, "stats": {"distanceM": 180.0}}]}
+        pdf = export_pdf(match, report, self.out / "pace.pdf", compress=False).read_bytes()
+        for text in (b"Sprint s", b"heatmap", b"Team totals per 15 minutes"):
             self.assertIn(text, pdf)
 
     def test_pdf_caps_long_timeline(self):

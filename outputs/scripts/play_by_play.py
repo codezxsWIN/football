@@ -74,7 +74,7 @@ class PlayByPlay:
             self.streak = 0
             return []
         travel = float(np.linalg.norm(point - previous_point)) / height
-        event = {"frame": frame, "team": team, "players": [previous[1], player]}
+        event = {"frame": frame, "team": team, "players": [previous[1], player], "confidence": 0.35}
         if previous[0] != team:
             self.streak = 0
             if frame - self.last_turnover < 1.5 * self.fps:  # a scramble, not a string of turnovers
@@ -86,5 +86,5 @@ class PlayByPlay:
         self.streak += 1
         events = [{**event, "type": "pass", "long": travel >= 7}]
         if self.streak in (4, 7, 10, 15, 20):
-            events.append({**event, "type": "move", "passes": self.streak})
+            events.append({**event, "type": "move", "passes": self.streak, "confidence": 0.3})
         return events

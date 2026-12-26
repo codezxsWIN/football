@@ -524,6 +524,10 @@ input[type="file"]{display:none}
 .rp-sec summary{cursor:pointer;font:600 11.5px/1.6 var(--display);color:var(--emerald)}
 .rp-row{display:flex;gap:6px;align-items:center;margin:4px 0}.rp-row .sel{flex:1;min-width:0}.rp-wrap{flex-wrap:wrap}
 .rp-table{width:100%;border-collapse:collapse;font:500 10.5px/1.5 var(--mono)}.rp-table th,.rp-table td{padding:2px 4px;text-align:right;border-bottom:1px solid var(--border)}
+.rp-roster{width:100%;font:500 10.5px var(--mono);resize:vertical}
+.pbp-trust{display:block;opacity:.55;font-size:9.5px}
+.rp-detail{margin:6px 0;padding:6px;border:1px solid var(--border);border-radius:8px}.rp-detail h4{margin:0 0 4px;font:600 11.5px var(--display)}.rp-detail canvas{width:100%;height:auto;display:block;margin:4px 0}
+.rp-bar{display:grid;grid-template-columns:80px 1fr 56px;gap:6px;align-items:center;font:500 10px var(--mono)}.rp-bar i{display:block;height:7px;background:var(--emerald);border-radius:4px}.rp-bar span:last-child{text-align:right}
 .rp-table th:first-child,.rp-table td:first-child{text-align:left}.rp-table tr{cursor:default}.rp-table tr.team-a td:first-child{color:var(--red)}.rp-table tr.team-b td:first-child{color:var(--cyan)}.rp-table td.rp-low{opacity:.55}
 .rp-events{list-style:none;padding:0;max-height:260px;overflow-y:auto}.rp-event{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;padding:4px 0;border-bottom:1px solid var(--border)}
 .rp-event.dismissed{opacity:.45;text-decoration:line-through}.rp-event.confirmed .rp-meta{color:var(--emerald)}
@@ -1074,8 +1078,8 @@ import {
 } from './tracking.js?v=10';
 import { drawBroadcastVideoOverlay, drawRadarPitchCanvas, drawTelemetryChart } from './broadcast-overlay.js?v=8';
 import { analysisFrameForTime, videoTimeForAnalysisFrame } from './analysis-time.js?v=1';
-import { TAG_TYPES, TEAMS, createFeed, extendFeed, matchStats, timeline, commentary, momentum } from './play-feed.js?v=1';
-import { createReportPanel } from './report-panel.js?v=1';
+import { TAG_TYPES, TEAMS, createFeed, extendFeed, matchStats, timeline, commentary, momentum, certainty } from './play-feed.js?v=2';
+import { createReportPanel } from './report-panel.js?v=2';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -2098,6 +2102,8 @@ function renderPlayItems(items, names) {
     row.className = `pbp-item ${item.team || ''} ${item.type}`;
     const time = document.createElement('time'); time.textContent = formatClock(playTime(item.frame)).slice(0, 5);
     const line = document.createElement('p'); line.textContent = `${icon} ${text}`;
+    const trust = document.createElement('small'); trust.className = 'pbp-trust'; trust.textContent = certainty(item);
+    line.append(trust);
     row.append(time, line);
     if (item.tagged) {
       const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '×'; remove.title = 'Remove this tag';

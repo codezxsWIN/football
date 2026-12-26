@@ -8,44 +8,58 @@ from .schema import PITCH_LENGTH, PITCH_WIDTH, TRACKABLE_SHOTS
 
 def classify_frame(grass_share: float, box_heights: list[float], frame_size: tuple[int, int], edge_share: float = 0.0) -> str:
     """panorama | wide | tight | graphics from one frame (replays need context; see mark_replays)."""
+    return classify_frame_scored(grass_share, box_heights, frame_size, edge_share)[0]
+
+
+def classify_frame_scored(grass_share: float, box_heights: list[float], frame_size: tuple[int, int], edge_share: float = 0.0) -> tuple[str, float]:
+    """(shot type, confidence). Confidence grows with the distance from the rule's thresholds."""
     width, height = frame_size
     median = float(np.median(box_heights)) / height if box_heights else 0.0
+
+    def score(margin: float) -> float:
+        return round(float(min(0.9, max(0.3, 0.5 + 2.5 * margin))), 2)
+
     if grass_share < 0.12 and (edge_share > 0.12 or not box_heights):
-        return "graphics"
+        return "graphics", score(0.12 - grass_share)
     if median > 0.28 or grass_share < 0.2:
-        return "tight"
+        return "tight", score(max(median - 0.28, 0.2 - grass_share))
     if width / height >= 2.2 and grass_share >= 0.25:
-        return "panorama"
+        return "panorama", score(min(width / height - 2.2, grass_share - 0.25) + 0.1)
     if median > 0.2 and len(box_heights) < 6:
-        return "tight"
-    return "wide"
+        return "tight", score(median - 0.2)
+    # Few people visible leaves less to judge the zoom level by.
+    margin = min(0.28 - median, grass_share - 0.2) - (0.1 if len(box_heights) < 4 else 0.0)
+    return "wide", score(margin)
 
 
 def mark_replays(records: list[dict], overlay: list[bool | None] | None, fps: float) -> list[dict]:
     """Mark whole shots as replays when the scoreboard vanishes or the footage is slow motion.
 
-    `overlay[i]` says whether the broadcast scoreboard was visible at frame i (None if not read).
+    `overlay[i]` says whether the broadcast scoreboard was visible at frame i (None if not read). A shot
+    is also split where the scoreboard disappears, since a replay can start with a wipe rather than a cut.
     """
     if not records:
         return []
-    segments: list[tuple[int, int]] = []
-    start = 0
-    for index in range(1, len(records) + 1):
-        if index == len(records) or records[index].get("cameraShotId") != records[start].get("cameraShotId"):
-            segments.append((start, index))
-            start = index
     usually_overlaid = False
     if overlay:
         read = [v for v in overlay if v is not None]
         usually_overlaid = len(read) >= 10 and np.mean(read) > 0.6
+    cuts = {index for index in range(1, len(records)) if records[index].get("cameraShotId") != records[index - 1].get("cameraShotId")}
+    splits = set(cuts)
+    if usually_overlaid:
+        splits |= {index for index in range(1, len(records))
+                   if overlay[index] is not None and overlay[index - 1] is not None and overlay[index] != overlay[index - 1]}
+    edges = [0, *sorted(splits), len(records)]
     found = []
-    for begin, end in segments:
+    for begin, end in zip(edges, edges[1:]):
         reasons, confidence = [], 0.0
-        if usually_overlaid:
+        graphics = sum(r.get("shotType") == "graphics" for r in records[begin:end]) > (end - begin) / 2
+        if usually_overlaid and not graphics:
             values = [v for v in overlay[begin:end] if v is not None]
-            if values and np.mean(values) < 0.2 and begin > 0 and (end - begin) / fps < 45:
+            after_cut = begin in cuts
+            if values and np.mean(values) < 0.2 and begin > 0 and 2 * fps <= end - begin < 45 * fps and (after_cut or (end - begin) >= 3 * fps):
                 reasons.append("scoreboard hidden")
-                confidence = 0.65
+                confidence = 0.65 if after_cut else 0.5
         duplicates = [r.get("duplicateFrame", False) for r in records[begin:end]]
         if (end - begin) >= fps and np.mean(duplicates) > 0.3:
             reasons.append("repeated frames (slow motion)")
@@ -53,6 +67,7 @@ def mark_replays(records: list[dict], overlay: list[bool | None] | None, fps: fl
         if reasons:
             for record in records[begin:end]:
                 record["shotType"] = "replay"
+                record["shotConfidence"] = round(confidence, 2)
             found.append({"startFrame": begin, "endFrame": end - 1, "reasons": reasons, "confidence": round(confidence, 2)})
     return found
 

@@ -97,3 +97,4 @@ def apply_roles(records: list[dict], roles: dict[str, dict]) -> None:
                 observation["roleConfidence"] = entry["confidence"]
                 if entry["role"] in ("player", "goalkeeper") and entry["team"] in TEAMS:
                     observation["teamCluster"] = entry["team"]
+                    observation["teamConfidence"] = entry["evidence"].get("teamColourShare", 0.0)

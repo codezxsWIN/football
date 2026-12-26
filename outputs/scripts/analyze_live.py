@@ -13,6 +13,7 @@ Files in --output:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -20,6 +21,7 @@ import queue
 import sys
 import threading
 import time
+import urllib.request
 from collections import defaultdict, deque
 from pathlib import Path
 
@@ -37,12 +39,45 @@ from play_by_play import PlayByPlay
 from touchline.calibration import Calibration, pitch_zone
 from touchline.identity import split_team_changes
 from touchline.schema import PITCH_LENGTH, PITCH_WIDTH, TRACKABLE_SHOTS
-from touchline.shots import classify_frame
+from touchline.shots import classify_frame_scored
 from touchline.tracker import PlayerTracker
 
 PERSON, BALL = 0, 32
 CACHE = Path(os.environ.get("TOUCHLINE_CACHE") or Path.home() / ".cache" / "touchline")
 OFFICIAL_WEIGHTS = {f"yolo{family}{size}.pt" for family in ("11", "26") for size in "nsmlx"}
+# Ready-made ONNX copies, used when PyTorch cannot convert the official weights (pinned by hash).
+# Same AGPL-3.0 Ultralytics models; DETR-style outputs with a fixed 640x640 input.
+_HF = "https://huggingface.co/onnx-community/{0}-ONNX/resolve/{1}/onnx/model.onnx"
+PINNED_ONNX = {
+    "yolo26n.pt": (_HF.format("yolo26n", "a8dc7e14743e1cea8ccd493bd99b4c2827de1acf"), "cda08d9440217e243e075ee839f40383c59b3f973e493f9f6c7452922a69436e"),
+    "yolo26s.pt": (_HF.format("yolo26s", "37669b009f416cb1df28751257d6ec5f8e4b4e20"), "c72bc5ad4e7f7c87666a051d0f01fc02d084688c1ca78e825031827a0590efb1"),
+}
+
+
+def download_onnx(name: str) -> Path:
+    url, digest = PINNED_ONNX[name]
+    target = CACHE / "live" / "onnx" / f"{Path(name).stem}.onnx"
+    if target.is_file():
+        return target
+    target.parent.mkdir(parents=True, exist_ok=True)
+    print(f"Downloading a ready-made ONNX copy of {name} (first run only)...", flush=True)
+    with urllib.request.urlopen(url, timeout=120) as response:
+        data = response.read()
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise RuntimeError(f"The downloaded {name} ONNX file does not match its expected hash; not using it.")
+    part = target.with_suffix(".part")
+    part.write_bytes(data)
+    part.replace(target)
+    return target
+
+
+def detr_model(model_path: Path) -> bool:
+    """True for the DETR-style ONNX fallback (separate logits and boxes)."""
+    if not (model_path.is_file() and model_path.suffix.lower() == ".onnx"):
+        return False
+    import openvino as ov
+
+    return {o.get_any_name() for o in ov.Core().read_model(str(model_path)).outputs} == {"logits", "pred_boxes"}
 
 
 def resolve_model(model: str) -> Path:
@@ -62,6 +97,8 @@ def resolve_model(model: str) -> Path:
         try:
             from ultralytics import YOLO
         except (ImportError, OSError) as error:  # PyTorch missing or blocked by Application Control
+            if model in PINNED_ONNX:
+                return download_onnx(model)
             raise RuntimeError(
                 f"No OpenVINO copy of {model} at {exported} and PyTorch is unavailable to create one. "
                 "Copy that folder from a machine that has PyTorch, or pass --model path\\to\\model.onnx."
@@ -78,9 +115,15 @@ class Detector:
         import openvino as ov
 
         width, height = frame_size
-        self.scale = image_size / max(width, height)
-        self.resized = (round(width * self.scale), round(height * self.scale))
-        self.input_w, self.input_h = (math.ceil(side / 32) * 32 for side in self.resized)
+        self.detr = detr_model(model_path)
+        if self.detr:
+            self.scale = 640 / max(width, height)
+            self.resized = (round(width * self.scale), round(height * self.scale))
+            self.input_w = self.input_h = 640
+        else:
+            self.scale = image_size / max(width, height)
+            self.resized = (round(width * self.scale), round(height * self.scale))
+            self.input_w, self.input_h = (math.ceil(side / 32) * 32 for side in self.resized)
 
         core = ov.Core()
         core.set_property({"CACHE_DIR": str(CACHE / "ov-cache")})
@@ -101,6 +144,13 @@ class Detector:
         canvas = np.full((self.input_h, self.input_w, 3), 114, np.uint8)
         canvas[: self.resized[1], : self.resized[0]] = cv2.resize(frame, self.resized, interpolation=cv2.INTER_LINEAR)
         return canvas[None]
+
+    def output(self, request) -> np.ndarray:
+        """The model output for `decode`; DETR-style outputs are turned into end-to-end rows."""
+        if not self.detr:
+            return request.get_output_tensor(0).data
+        tensors = {self.compiled.output(i).get_any_name(): request.get_output_tensor(i).data for i in range(2)}
+        return detr_rows(tensors["logits"][0], tensors["pred_boxes"][0], self.input_w, self.input_h)
 
     def decode(self, raw: np.ndarray, person_conf: float, ball_conf: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         out = raw[0]
@@ -124,14 +174,28 @@ class Detector:
         return boxes.astype(np.float64), classes, scores.astype(np.float64)
 
 
+def detr_rows(logits: np.ndarray, boxes: np.ndarray, width: int, height: int) -> np.ndarray:
+    """[1 x n x 6] rows (x1, y1, x2, y2, score, class) for the person and ball classes."""
+    scores = 1 / (1 + np.exp(-logits[:, [PERSON, BALL]].astype(np.float32)))
+    best = scores.argmax(axis=1)
+    centre, size = boxes[:, :2] * [width, height], boxes[:, 2:] * [width, height]
+    return np.column_stack([centre - size / 2, centre + size / 2, scores[np.arange(len(best)), best],
+                            np.where(best == 0, PERSON, BALL)])[None]
+
+
 class PlayerDetector:
     """Whole-frame detection, or overlapping side-by-side tiles for very wide panoramas."""
 
     def __init__(self, model_path: Path, frame_size: tuple[int, int], image_size: int, device: str | None, tiles: int = 0):
         width, height = frame_size
-        count = tiles or (3 if width / height >= 2.5 else 1)
-        overlap = round(0.06 * width) if count > 1 else 0
-        side = width if count == 1 else min(width, (width + overlap * (count - 1)) // count + 1)
+        if detr_model(model_path):  # square tiles keep the fixed 640x640 input close to the same scale
+            count = tiles or (1 if width <= 1.2 * height else math.ceil(width / height))
+            overlap = round(0.02 * width) if count > 1 else 0
+            side = width if count == 1 else min(width, max(height, (width + overlap * (count - 1)) // count + 1))
+        else:
+            count = tiles or (3 if width / height >= 2.5 else 1)
+            overlap = round(0.06 * width) if count > 1 else 0
+            side = width if count == 1 else min(width, (width + overlap * (count - 1)) // count + 1)
         self.offsets = [round(i * (width - side) / max(1, count - 1)) for i in range(count)]
         self.side, self.width = side, width
         self.detector = Detector(model_path, (side, height), image_size, device)
@@ -151,7 +215,7 @@ class PlayerDetector:
         parts = []
         for request, x in zip(requests, self.offsets):
             request.wait()
-            boxes, classes, scores = self.detector.decode(request.get_output_tensor(0).data, person_conf, ball_conf)
+            boxes, classes, scores = self.detector.decode(self.detector.output(request), person_conf, ball_conf)
             if len(self.offsets) > 1 and len(boxes):
                 # A box cut by an inner tile edge is seen whole by the neighbouring tile.
                 cut = ((boxes[:, 0] <= 2) & (x > 0)) | ((boxes[:, 2] >= self.side - 3) & (x + self.side < self.width))
@@ -235,6 +299,8 @@ class TeamClassifier:
         self.centres: np.ndarray | None = None  # in weighted space
         self.limit = 0.0
         self.weight = 0.35
+        self.version = 0
+        self.shares: dict[str, tuple] = {}
         if fixed:  # later chunks of a long match reuse the first chunk's kits, so A/B never swap
             self.centres = np.asarray(fixed["centres"], np.float32)
             self.limit = float(fixed["limit"])
@@ -283,6 +349,7 @@ class TeamClassifier:
         self.weight = weight
         self.limit = float(np.clip(3.0 * spread, 16.0, max(16.0, 0.55 * apart)))
         self.centres = centres.copy()
+        self.version += 1
 
     @staticmethod
     def _two_means(data: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -299,6 +366,19 @@ class TeamClassifier:
         if not features:
             return "unknown"
         return self.classify(np.median(features, axis=0))
+
+    def confidence(self, track_id: str, team: str) -> float:
+        """Share of this track's shirt samples that match `team`; 0 for no team."""
+        features = self.samples.get(track_id)
+        if team == "unknown" or not features or self.centres is None:
+            return 0.0
+        key = (len(features), self.version, team)
+        cached = self.shares.get(track_id)
+        if cached is None or cached[0] != key:
+            share = sum(self.classify(f) == team for f in features) / len(features)
+            # A vote from very few samples says little.
+            cached = self.shares[track_id] = (key, round(share * min(1.0, 0.5 + len(features) / 16), 2))
+        return cached[1]
 
     def classify(self, feature: np.ndarray | None) -> str:
         if self.centres is None or feature is None:
@@ -353,6 +433,7 @@ class FrameMarker:
         self.recent_shirts: dict[str, deque] = defaultdict(lambda: deque(maxlen=15))
         self.shot = 1
         self.shot_type = "unknown"
+        self.shot_confidence = 0.0
         self.pan = np.zeros(2)
         self.duplicate = False
         self.recent_motion: deque = deque(maxlen=50)
@@ -407,7 +488,7 @@ class FrameMarker:
         heights = [float(b[3] - b[1]) for b in boxes[people] if grass is None or stands_on_grass(grass, b, scale)]
         grass_share = 0.0 if grass is None else cv2.countNonZero(grass) / grass.size
         edges = cv2.Canny(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), 80, 180)
-        self.shot_type = classify_frame(grass_share, heights, (width, height), float((edges > 0).mean()))
+        self.shot_type, self.shot_confidence = classify_frame_scored(grass_share, heights, (width, height), float((edges > 0).mean()))
         if self.shot_type not in TRACKABLE_SHOTS:  # close-ups and graphics are not tracked
             self.tracker.drop_tracks()
             if self.ball_finder:
@@ -451,6 +532,7 @@ class FrameMarker:
         self.teams.fit()
         for observation in observations:
             observation["teamCluster"] = self.teams.team(observation["id"])
+            observation["teamConfidence"] = self.teams.confidence(observation["id"], observation["teamCluster"])
 
         balls = [(boxes[i], float(scores[i])) for i in np.flatnonzero(classes == BALL)]
         ball = None
@@ -624,10 +706,12 @@ def run(args: argparse.Namespace) -> int:
             while roars and roars[0]["time"] <= seconds:
                 roar = roars.pop(0)
                 if roar["end"] >= start / fps:
-                    events.append({**roar, "frame": max(0, round(roar["time"] * fps) - start)})
+                    events.append({**roar, "frame": max(0, round(roar["time"] * fps) - start),
+                                   "confidence": round(min(0.6, 0.3 + roar.get("rise", 6) / 40), 2)})
             record = {
                 "frameIndex": processed, "sourceFrameIndex": start + processed, "timeSeconds": seconds, "period": args.period,
                 "detectionMode": "observed", "cameraShotId": f"shot-{marker.shot}", "shotType": marker.shot_type,
+                "shotConfidence": marker.shot_confidence,
                 "pan": [round(float(v), 1) for v in marker.pan], "observations": observations,
                 "possession": marker.play.possession, "events": events,
             }
@@ -698,11 +782,14 @@ def relabel_teams(records: list[dict], teams: TeamClassifier, fps: float) -> dic
         colour = [round(float(v), 1) for v in np.median(colours[track_id], axis=0)] if colours[track_id] else None
         if track_id not in created and track_id not in created.values():
             team = overall.get(track_id, team)
-        tracks[track_id] = {"teamCluster": team, "colour": colour}
+        matching = [teams.classify(np.asarray(c, np.float32) / scale) == team for c in colours[track_id]]
+        confidence = 0.0 if team == "unknown" or not matching else round(float(np.mean(matching)) * min(1.0, 0.5 + len(matching) / 16), 2)
+        tracks[track_id] = {"teamCluster": team, "colour": colour, "teamConfidence": confidence}
     for record in records:
         for observation in record["observations"]:
             if observation["class"] == "person":
                 observation["teamCluster"] = tracks[observation["id"]]["teamCluster"]
+                observation["teamConfidence"] = tracks[observation["id"]]["teamConfidence"]
     return tracks
 
 

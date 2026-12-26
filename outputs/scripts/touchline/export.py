@@ -18,6 +18,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
+from reportlab.graphics.shapes import Drawing, Line, Rect
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
@@ -156,7 +157,7 @@ def export_players(report: dict, path: Path) -> Path:
     players = pace["players"]
     bands = list(dict.fromkeys(k for p in players for k in (p.get("overall") or {}).get("speedBandsSeconds") or {}))
     zones = ("defensive", "middle", "attacking")
-    header = ["id", "team", "role", *STAT_KEYS, *(f"speedBandSeconds_{b}" for b in bands),
+    header = ["id", "team", "role", "jerseyNumber", "jerseyConfidence", "name", *STAT_KEYS, *(f"speedBandSeconds_{b}" for b in bands),
               *(f"zoneDistanceM_{z}" for z in zones),
               "fatigueTrendPercentPer15Min", "fatigueConfidence", "fatigueNote"]
     path = Path(path)
@@ -166,7 +167,8 @@ def export_players(report: dict, path: Path) -> Path:
         for p in players:
             stats, fatigue = p.get("overall") or {}, p.get("fatigue") or {}
             writer.writerow(_json_safe([
-                p.get("id"), p.get("team"), p.get("role"), *(stats.get(k) for k in STAT_KEYS),
+                p.get("id"), p.get("team"), p.get("role"), p.get("jerseyNumber"), p.get("jerseyConfidence"), p.get("name"),
+                *(stats.get(k) for k in STAT_KEYS),
                 *((stats.get("speedBandsSeconds") or {}).get(b) for b in bands),
                 *((stats.get("zoneDistanceM") or {}).get(z) for z in zones),
                 fatigue.get("trendPercentPer15Min"), fatigue.get("confidence"), fatigue.get("note"),
@@ -301,7 +303,7 @@ def export_kloppy(match: Match, out_dir: Path) -> list[Path]:
 
 FLOODLIGHT_README = """# floodlight XY export
 
-**Not verified with the floodlight library** (it was not available when this export was written).
+Checked by loading it with floodlight 1.2.0 (pitch, XY and DistanceModel).
 
 `floodlight_xy.npz` holds, for each period N:
 
@@ -378,7 +380,7 @@ def export_floodlight(match: Match, out_dir: Path) -> list[Path]:
         return {"direction": "lr" if sign > 0 else "rl", "confidence": round(confidence, 3)}
 
     meta_path = _write_json({
-        "verifiedWithFloodlight": False,
+        "verifiedWithFloodlight": "1.2.0",
         "pitch": {"xlim": [0, PITCH_LENGTH], "ylim": [0, PITCH_WIDTH], "unit": "m",
                   "length": PITCH_LENGTH, "width": PITCH_WIDTH, "origin": "bottom-left"},
         "framerate": match.fps,
@@ -438,6 +440,12 @@ def _percent(value) -> str:
     return f"{value * 100 if value <= 1 else value:.0f}%"
 
 
+def _player_label(player: dict) -> str:
+    number = f"#{player['jerseyNumber']}" if player.get("jerseyNumber") else ""
+    who = " ".join(part for part in (number, player.get("name")) if part)
+    return f"{who} ({player.get('id')})" if who else str(player.get("id"))
+
+
 def _pace_story(report: dict, names: dict, styles: dict, max_players: int) -> list:
     pace = report.get("pace")
     reason = _unavailable(pace, "pace")
@@ -462,14 +470,68 @@ def _pace_story(report: dict, names: dict, styles: dict, max_players: int) -> li
         rows = [header]
         for p in players[:max_players]:
             s = p.get("overall") or {}
-            rows.append([p.get("id"), p.get("role"), _fmt(s.get("minutes")), _fmt(s.get("distanceM"), 0),
+            rows.append([_player_label(p), p.get("role"), _fmt(s.get("minutes")), _fmt(s.get("distanceM"), 0),
                          _fmt(s.get("distanceSigmaM"), 0), _fmt(s.get("topSpeedKmh")), _fmt(s.get("sprints"), 0),
                          _fmt(s.get("hsrDistanceM"), 0), _percent(s.get("coverage")), _fmt(s.get("confidence"), 2)])
         story.append(_table(rows, [90, 52, 34, 56, 36, 45, 40, 46, 48, 36], styles))
         if len(players) > max_players:
             story.append(_para(f"Top {max_players} of {len(players)} tracked ids by distance; "
                                "all are listed in players.csv.", styles["cell"]))
+        story += _intensity_story(players[:max_players], styles)
+        story += _heatmap_story(players, names[team], styles)
+    story += _block_story(pace, names, styles)
     return story
+
+
+def _intensity_story(players: list[dict], styles: dict) -> list:
+    """Accelerations, time in each speed band and distance by pitch third."""
+    header = ["Player", "Acc", "Dec", "Stand s", "Walk s", "Jog s", "Run s", "High s", "Sprint s",
+              "Def m", "Mid m", "Att m", "Fatigue"]
+    rows = [header]
+    for p in players:
+        s = p.get("overall") or {}
+        bands, zones = s.get("speedBandsSeconds") or {}, s.get("zoneDistanceM") or {}
+        trend = (p.get("fatigue") or {}).get("trendPercentPer15Min")
+        rows.append([_player_label(p), _fmt(s.get("accelerations"), 0), _fmt(s.get("decelerations"), 0),
+                     *(_fmt(bands.get(k), 0) for k in ("standing", "walking", "jogging", "running", "highSpeed", "sprinting")),
+                     *(_fmt(zones.get(k), 0) for k in ("defensive", "middle", "attacking")),
+                     "n/a" if trend is None else f"{trend:+.0f}%"])
+    return [Spacer(1, 4), _table(rows, [78, 26, 26, 40, 40, 36, 36, 36, 40, 38, 38, 38, 44], styles),
+            _para("Fatigue: change in high-speed metres per observed minute, per 15 minutes; n/a when too little was tracked.",
+                  styles["cell"])]
+
+
+def _heatmap_story(players: list[dict], name: str, styles: dict) -> list:
+    """Where the team's tracked players spent their time, oriented to attack towards the right."""
+    grids = [np.asarray(p["heatmap"]["seconds"], float) for p in players if (p.get("heatmap") or {}).get("seconds")]
+    if not grids:
+        return []
+    total = np.sum(grids, axis=0)
+    if total.max() <= 0:
+        return []
+    width, height = 260.0, 260.0 * PITCH_WIDTH / PITCH_LENGTH
+    drawing = Drawing(width, height)
+    drawing.add(Rect(0, 0, width, height, fillColor=colors.HexColor("#1d6b3c"), strokeColor=colors.white))
+    rows, columns = total.shape
+    for r, c in zip(*np.nonzero(total)):
+        share = float(total[r, c] / total.max())
+        drawing.add(Rect(c * width / columns, r * height / rows, width / columns, height / rows, strokeColor=None,
+                         fillColor=colors.Color(0.96, 0.65, 0.14, alpha=0.2 + 0.8 * share)))
+    drawing.add(Line(width / 2, 0, width / 2, height, strokeColor=colors.white))
+    return [_para(f"{name} heatmap (attacking to the right)", styles["cell"]), drawing]
+
+
+def _block_story(pace: dict, names: dict, styles: dict) -> list:
+    rows = [["Team", "Block", "Distance (m)", "HSR (m)", "Sprints", "Acc", "Dec", "Coverage", "Conf."]]
+    for team in TEAMS:
+        for block in (pace.get("teamBlocks") or {}).get(team) or []:
+            s = block.get("stats") or {}
+            rows.append([names[team], f"H{block.get('period')} {block.get('startMinute')}'", _fmt(s.get("distanceM"), 0),
+                         _fmt(s.get("hsrDistanceM"), 0), _fmt(s.get("sprints"), 0), _fmt(s.get("accelerations"), 0),
+                         _fmt(s.get("decelerations"), 0), _percent(s.get("coverage")), _fmt(s.get("confidence"), 2)])
+    if len(rows) == 1:
+        return []
+    return [_para("Team totals per 15 minutes", styles["h2"]), _table(rows, [110, 50, 64, 50, 44, 34, 34, 52, 36], styles)]
 
 
 def _status(event: dict) -> str:

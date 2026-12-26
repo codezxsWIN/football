@@ -55,6 +55,12 @@ export function timeline(feed, tags, frameIndex) {
 
 const pick = (lines, seed) => lines[Math.abs(seed) % lines.length];
 
+/** Short label saying how far to trust a line: tags are the viewer's own, the rest are candidates. */
+export function certainty(item) {
+  if (item.tagged) return 'tagged by you';
+  return item.confidence == null ? 'candidate' : `candidate · ${Math.round(item.confidence * 100)}%`;
+}
+
 export function commentary(item, names, tags = []) {
   const side = TEAMS.indexOf(item.team);
   const team = names[side] ?? 'Unknown';

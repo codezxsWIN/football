@@ -478,9 +478,11 @@ class Handler(BaseHTTPRequestHandler):
         if report is None:
             state = job.snapshot()
             return self._json(HTTPStatus.CONFLICT, {"error": f"No report yet (report status: {state.get('reportStatus') or 'not started'}).", "reportError": state.get("reportError")})
+        from touchline.jersey import apply_roster
         from touchline.review import ReviewStore
 
         report["events"] = ReviewStore(job.output_dir / "reviews.jsonl").apply(report.get("events", []))
+        apply_roster(report, read_json(job.output_dir / "roster.json"))
         exports = job.output_dir / "exports"
         report["exportFiles"] = sorted(p.relative_to(exports).as_posix() for p in exports.rglob("*") if p.is_file()) if exports.is_dir() else []
         self._json(HTTPStatus.OK, report)
@@ -491,7 +493,8 @@ class Handler(BaseHTTPRequestHandler):
         if not re.fullmatch(r"[\w.\-]+(/[\w.\-]+)?", name) or not target.is_relative_to(exports.resolve()) or not target.is_file():
             return self._json(HTTPStatus.NOT_FOUND, {"error": "No such export"})
         reviews = job.output_dir / "reviews.jsonl"
-        if reviews.is_file() and reviews.stat().st_mtime > target.stat().st_mtime:  # include the latest review decisions
+        changed = max((p.stat().st_mtime for p in (reviews, job.output_dir / "roster.json") if p.is_file()), default=0)
+        if changed > target.stat().st_mtime:  # include the latest review decisions and names
             subprocess.run([analyzer_python(), "-m", "touchline.report", str(job.output_dir), "--exports-only"],
                            cwd=str(SCRIPTS), env=self.manager._env(), stdin=subprocess.DEVNULL, capture_output=True, timeout=1800)
         self._file(target, {".pdf": "application/pdf", ".csv": "text/csv", ".json": "application/json"}.get(target.suffix, "application/octet-stream"))
@@ -511,6 +514,19 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
         event = next(e for e in store.apply(report["events"]) if e["id"] == body["eventId"])
         self._json(HTTPStatus.OK, event)
+
+    def _roster(self, job: Job) -> None:
+        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            from touchline.jersey import validate_roster
+
+            roster = validate_roster(json.loads(self.rfile.read(min(length, 100_000)) or b"{}"))
+        except (ValueError, TypeError) as error:
+            return self._json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+        if not (job.output_dir / "report.json").is_file():
+            return self._json(HTTPStatus.CONFLICT, {"error": "No report yet."})
+        (job.output_dir / "roster.json").write_text(json.dumps(roster), encoding="utf-8")
+        self._json(HTTPStatus.OK, roster)
 
     # ---- verbs
     def do_OPTIONS(self):  # noqa: N802
@@ -601,11 +617,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         url = urlparse(self.path)
         parts = [p for p in url.path.split("/") if p]
-        if len(parts) == 4 and parts[:2] == ["api", "jobs"] and parts[3] == "review":
+        if len(parts) == 4 and parts[:2] == ["api", "jobs"] and parts[3] in ("review", "roster"):
             if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
-                return self._json(HTTPStatus.BAD_REQUEST, {"error": "Review decisions are sent as application/json."})
+                return self._json(HTTPStatus.BAD_REQUEST, {"error": "Review decisions and rosters are sent as application/json."})
             job = self._job(parts[2])
-            return self._review(job) if job else None
+            if job is None:
+                return
+            return self._review(job) if parts[3] == "review" else self._roster(job)
         if parts != ["api", "jobs"]:
             return self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
         params = parse_qs(url.query)

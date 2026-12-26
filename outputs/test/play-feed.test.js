@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { commentary, createFeed, extendFeed, matchStats, momentum, timeline } from '../play-feed.js';
+import { certainty, commentary, createFeed, extendFeed, matchStats, momentum, timeline } from '../play-feed.js';
 
 const frame = (possession, events = []) => ({ possession, events });
 const frames = [
@@ -27,6 +27,8 @@ test('play-by-play stats only include what has happened by the current frame', (
 
 test('commentary lists notable moments newest first and keeps the running score', () => {
   const feed = extendFeed(createFeed(), frames);
+  assert.equal(certainty({ confidence: 0.35 }), 'candidate · 35%');
+  assert.equal(certainty({ tagged: true }), 'tagged by you');
   const items = timeline(feed, tags, 4);
   assert.deepEqual(items.map((i) => i.type), ['goal', 'turnover', 'pass', 'shot']);
   assert.equal(commentary(items[0], ['Reds', 'Blues'], tags).text, 'GOAL! Blues score. Reds 0–1 Blues');

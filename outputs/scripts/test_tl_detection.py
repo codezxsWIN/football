@@ -144,6 +144,10 @@ class ShotAndLiveTests(unittest.TestCase):
         self.assertEqual(records[120]["shotType"], "replay")
         slow = [frame(i, [], shotType="wide", duplicateFrame=bool(i % 2)) for i in range(50)]
         self.assertEqual(len(shots.mark_replays(slow, None, 25)), 1)
+        # No camera cut: a long enough scoreboard gap still counts, a single missed read or a graphic does not.
+        uncut = [frame(i, [], cameraShotId="a", shotType="graphics" if i >= 900 else "wide") for i in range(1000)]
+        overlay = [not (100 <= i < 200 or 220 <= i < 270 or i >= 900) for i in range(1000)]
+        self.assertEqual([(r["startFrame"], r["endFrame"]) for r in shots.mark_replays(uncut, overlay, 25)], [(100, 199)])
 
     def test_ball_out_of_play_or_still_is_dead(self):
         def states(path, **extra):

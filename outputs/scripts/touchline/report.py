@@ -17,6 +17,7 @@ import numpy as np
 
 from . import ball as ball_tools
 from . import identity, roles as role_tools, shots
+from . import jersey as jersey_tools
 from .schema import TEAMS, make_event, match_clock, match_from_records
 
 _SLIM = ("className", "imageGroundPoint")
@@ -85,14 +86,14 @@ def _play_events(records: list[dict]) -> list[dict]:
                                         evidence={"riseDb": event.get("rise"), "seconds": round(event["end"] - event["time"], 1)}, sources=["audio_loudness"]))
             elif event["type"] in ("pass", "turnover"):
                 players = event.get("players", [None, None])
-                found.append(make_event(event["type"], frame, t, team=event.get("team"), player_id=players[-1], confidence=0.35,
+                found.append(make_event(event["type"], frame, t, team=event.get("team"), player_id=players[-1], confidence=event.get("confidence", 0.35),
                                         evidence={"from": players[0], "to": players[-1], "basis": "pixel proximity, no calibration"}, sources=["play_by_play"]))
     return found
 
 
 def build_events(match, records, metadata, video: Path | None, graphics_events: list[dict], whistles: list[dict], tactics_result: dict,
                  spot_model: Path | None, notes: list[str]) -> list[dict]:
-    from .events import cards, fouls, fusion, offside, spotting
+    from .events import cards, fouls, fusion, offside, restarts, spotting
 
     events = list(whistles) + list(graphics_events)
     events += [e for e in tactics_result.get("events", [])] if match.calibrated and tactics_result.get("available") else _play_events(records)
@@ -105,8 +106,11 @@ def build_events(match, records, metadata, video: Path | None, graphics_events: 
             notes.append(f"At {unplayed} passes a team-mate stood offside but did not get the ball; not listed (no offence unless involved).")
         if skipped:
             notes.append(f"Offside not judged for {len(skipped)} passes (too few visible players or no attack direction).")
+        events += restarts.detect_restarts(match)
+        notes.append("Shots, corners, throw-ins and goals come from the ball's path and are missed whenever the ball is not seen; "
+                     "goal kicks and free kicks are not detected.")
     else:
-        notes.append("Offside not judged: the video has no pitch calibration.")
+        notes.append("Offside, shots, corners, throw-ins and goals not judged: the video has no pitch calibration.")
     # Contact and stoppage alone matched none of 42 labelled fouls (docs/ACCURACY.md), so a whistle is required.
     events += [e for e in fouls.suggest_fouls(match, whistles) if "whistle" in e["evidence"]]
     if not whistles:
@@ -126,8 +130,15 @@ def build_events(match, records, metadata, video: Path | None, graphics_events: 
     return events
 
 
+def _roster_file(out_dir: Path) -> dict | None:
+    path = out_dir / "roster.json"
+    if not path.is_file():
+        return None
+    return jersey_tools.validate_roster(json.loads(path.read_text(encoding="utf-8")))
+
+
 def export_reviewed(out_dir: Path, report: dict | None = None, match=None) -> dict:
-    """(Re)write exports with the latest review decisions applied."""
+    """(Re)write exports with the latest review decisions and roster applied."""
     from .export import export_all
     from .review import ReviewStore
 
@@ -137,11 +148,13 @@ def export_reviewed(out_dir: Path, report: dict | None = None, match=None) -> di
         metadata, records = read_analysis(out_dir / "analysis.final.ndjson")
         match = match_from_records(metadata, records)
     reviewed = {**report, "events": ReviewStore(out_dir / "reviews.jsonl").apply(report.get("events", []))}
+    jersey_tools.apply_roster(reviewed, _roster_file(out_dir))
     return export_all(match, reviewed, out_dir / "exports")
 
 
 def finalize(analysis: Path, out_dir: Path | None = None, *, video: Path | None = None, graphics: bool = True,
-             graphics_seconds: float = 2.0, exports: bool = True, spot_model: Path | None = None, progress=lambda stage: None) -> dict:
+             graphics_seconds: float = 2.0, exports: bool = True, spot_model: Path | None = None, jerseys: bool = True,
+             progress=lambda stage: None) -> dict:
     """Post-process an analysis and write analysis.final.ndjson, report.json and exports/."""
     started = time.perf_counter()
     analysis = Path(analysis)
@@ -191,6 +204,17 @@ def finalize(analysis: Path, out_dir: Path | None = None, *, video: Path | None 
     from . import pace, tactics
 
     match = match_from_records(metadata, records)
+    jersey_numbers: dict = {}
+    if video and jerseys:
+        progress("jersey numbers")
+        try:
+            jersey_numbers = jersey_tools.resolve_conflicts(jersey_tools.read_numbers(Path(video), records, fps), records)
+        except ImportError:
+            notes.append("Jersey numbers not read: OCR engine unavailable.")
+        except Exception as error:  # noqa: BLE001 - optional
+            notes.append(f"Jersey numbers not read: {type(error).__name__}: {error}")
+        if jersey_numbers:
+            notes.append(f"Shirt numbers were read for {len(jersey_numbers)} tracks; treat them as candidates.")
     pace_result = pace.analyse(match)
     tactics_result = tactics.analyse(match)
 
@@ -202,9 +226,10 @@ def finalize(analysis: Path, out_dir: Path | None = None, *, video: Path | None 
             event["t_match"] = clock or event.get("t_match")
 
     shot_counts = Counter(r.get("shotType", "unknown") for r in records)
+    shot_scores = {kind: round(float(np.mean([r.get("shotConfidence", 0.0) for r in records if r.get("shotType", "unknown") == kind])), 2) for kind in shot_counts}
     detection = {
-        "ball": ball_stats, "identityLinks": links, "roles": dict(Counter(v["role"] for v in classified.values())),
-        "roleDetails": classified, "shots": dict(shot_counts), "replays": replays, "liveDead": live_counts,
+        "ball": ball_stats, "identityLinks": links, "roles": dict(Counter(v["role"] for v in classified.values())), "jerseys": jersey_numbers,
+        "roleDetails": classified, "shots": dict(shot_counts), "shotConfidence": shot_scores, "replays": replays, "liveDead": live_counts,
     }
     if not match.calibrated:
         notes.append("No pitch calibration: distances, speeds, offside and metre-based tactics are unavailable.")
@@ -229,6 +254,7 @@ def finalize(analysis: Path, out_dir: Path | None = None, *, video: Path | None 
         "events": events, "uncertainty": notes, "processingSeconds": round(time.perf_counter() - started, 1),
     }
 
+    jersey_tools.apply_roster(report, _roster_file(out_dir))
     progress("saving")
     with (out_dir / "analysis.final.ndjson").open("w", encoding="utf-8", newline="\n") as handle:
         handle.write(json.dumps({"recordType": "metadata", "analysis": metadata}, separators=(",", ":")) + "\n")
@@ -249,12 +275,17 @@ def main() -> int:
     parser.add_argument("--no-graphics", action="store_true", help="skip OCR of the scoreboard")
     parser.add_argument("--graphics-seconds", type=float, default=2.0, help="seconds between scoreboard reads")
     parser.add_argument("--spot-model", type=Path, help="optional ONNX action-spotting model")
+    parser.add_argument("--no-jerseys", action="store_true", help="skip reading shirt numbers")
+    parser.add_argument("--roster", type=Path, help="JSON {\"team-a\": {\"10\": \"Name\"}, ...} to name players")
     parser.add_argument("--exports-only", action="store_true", help="rewrite exports from an existing report (after reviews)")
     args = parser.parse_args()
+    if args.roster:
+        roster = jersey_tools.validate_roster(json.loads(args.roster.read_text(encoding="utf-8")))
+        (args.directory / "roster.json").write_text(json.dumps(roster), encoding="utf-8")
     if args.exports_only:
         print(export_reviewed(args.directory))
         return 0
-    report = finalize(args.directory / "analysis.ndjson", video=args.video, graphics=not args.no_graphics,
+    report = finalize(args.directory / "analysis.ndjson", video=args.video, graphics=not args.no_graphics, jerseys=not args.no_jerseys,
                       graphics_seconds=args.graphics_seconds, spot_model=args.spot_model, progress=lambda stage: print(f"Report: {stage}", flush=True))
     print(f"Report written: {len(report['events'])} events, {report['processingSeconds']}s")
     return 0
